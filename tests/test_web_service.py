@@ -1,4 +1,5 @@
 from pathlib import Path
+import struct
 
 import numpy as np
 import pytest
@@ -62,6 +63,16 @@ def _document(path):
     )
 
 
+def _empty_lig_payload():
+    header = struct.pack(
+        "<iiIIIIii", 1001, 0, 1, 1, 0, 0, 1, 1
+    )
+    gps_time = struct.pack(
+        "<bb2x6i4xd", 1, 1, 2026, 7, 20, 12, 0, 0, 0.0
+    )
+    return header + gps_time * 2
+
+
 def test_file_listing_is_paginated_and_confined_to_dataset(tmp_path):
     config = _config(tmp_path)
     (config.train_data_dir / "IC").mkdir()
@@ -87,6 +98,21 @@ def test_close_document_releases_cached_file(tmp_path):
     assert service.close_document("train", "sample.lig") is True
     assert source.resolve() not in service._cache
     assert service.close_document("train", "sample.lig") is False
+
+
+def test_upload_stays_in_inbox_until_explicitly_added(tmp_path):
+    config = _config(tmp_path)
+    service = LigEditService(config)
+
+    first = service.upload_lig("external.lig", _empty_lig_payload())
+    second = service.upload_lig("external.lig", _empty_lig_payload())
+
+    assert first["dataset"] == "inbox"
+    assert first["path"] == "external.lig"
+    assert second["path"] == "external_2.lig"
+    assert service.list_files("inbox")["total"] == 2
+    assert service.list_files("correction")["total"] == 0
+    assert (config.inbox_dir / "external.lig").is_file()
 
 
 def test_feedback_uses_external_correction_database(tmp_path, monkeypatch):

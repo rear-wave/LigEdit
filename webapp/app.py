@@ -85,6 +85,7 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
         return {
             "datasets": [
                 {"id": "train", "label": "训练集", "writable": False},
+                {"id": "inbox", "label": "待处理", "writable": True},
                 {"id": "correction", "label": "纠错集", "writable": True},
             ],
             "classes": list(CLASS_NAMES),

@@ -546,7 +546,7 @@ async function uploadFiles(files) {
     $("importFileButton").disabled = true;
     for (let index = 0; index < ligFiles.length; index += 1) {
       const file = ligFiles[index];
-      $("importFileButton").textContent = `导入 ${index + 1}/${ligFiles.length}`;
+      $("importFileButton").textContent = `上传 ${index + 1}/${ligFiles.length}`;
       const result = await api(`/api/uploads?filename=${encodeURIComponent(file.name)}`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -554,9 +554,9 @@ async function uploadFiles(files) {
       });
       imported.push(result);
     }
-    toast(`已导入 ${imported.length} 个 .lig 文件到纠错数据集`);
+    toast(`已上传 ${imported.length} 个 .lig 文件到待处理区，人工确认后再添加到纠错集`);
     releaseCurrentDocument();
-    state.dataset = "correction";
+    state.dataset = "inbox";
     resetOpenFile(false);
     state.fileQuery = "";
     $("fileSearch").value = "";
@@ -567,7 +567,7 @@ async function uploadFiles(files) {
     toast(`已完成 ${imported.length} 个；${error.message}`, true);
   } finally {
     $("importFileButton").disabled = false;
-    $("importFileButton").textContent = "导入 .lig";
+    $("importFileButton").textContent = "上传待处理 LIG";
   }
 }
 

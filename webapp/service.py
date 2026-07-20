@@ -108,6 +108,7 @@ class LigEditService:
         self._correction_signature = None
         self._training_lock = Lock()
         self._training_thread: Thread | None = None
+        self._upload_lock = Lock()
         os.environ.setdefault(
             "LIGEDIT_BASE_MODEL_PATH", str(self.config.main_model_path)
         )
@@ -158,6 +159,10 @@ class LigEditService:
         for path in root.rglob("*.lig"):
             relative = path.relative_to(root).as_posix()
             if relative.startswith(".ligedit/"):
+                continue
+            if dataset == "correction" and relative.startswith(
+                ("uploads/", "exports/")
+            ):
                 continue
             if query and query not in relative.lower():
                 continue
@@ -699,21 +704,29 @@ class LigEditService:
         if not payload:
             raise ValueError("empty upload")
         filename = _safe_output_name(filename)
-        upload_root = self.config.correction_data_dir / "uploads"
+        upload_root = self.config.inbox_dir
         upload_root.mkdir(parents=True, exist_ok=True)
-        target = (upload_root / filename).resolve()
-        target.relative_to(upload_root.resolve())
-        temporary = target.with_name(f".{target.name}.uploading")
-        temporary.write_bytes(payload)
-        try:
-            ReadLigFileWithOffsets(temporary)
-            os.replace(temporary, target)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+        with self._upload_lock:
+            target = (upload_root / filename).resolve()
+            target.relative_to(upload_root.resolve())
+            if target.exists():
+                stem = target.stem
+                suffix = target.suffix
+                sequence = 2
+                while target.exists():
+                    target = upload_root / f"{stem}_{sequence}{suffix}"
+                    sequence += 1
+            temporary = target.with_name(f".{target.name}.uploading")
+            temporary.write_bytes(payload)
+            try:
+                ReadLigFileWithOffsets(temporary)
+                os.replace(temporary, target)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
         return {
-            "dataset": "correction",
-            "path": target.relative_to(self.config.correction_data_dir).as_posix(),
+            "dataset": "inbox",
+            "path": target.relative_to(upload_root).as_posix(),
             "name": target.name,
             "size": target.stat().st_size,
         }

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 
-DATASET_NAMES = ("train", "correction")
+DATASET_NAMES = ("train", "inbox", "correction")
 
 
 def _default_desktop() -> Path:
@@ -73,6 +73,11 @@ class WebConfig:
         return self.feedback_dir / "main_model"
 
     @property
+    def inbox_dir(self) -> Path:
+        """Temporary uploads awaiting explicit manual inclusion."""
+        return self.feedback_dir / "inbox"
+
+    @property
     def main_model_path(self) -> Path:
         return self.main_model_dir / "current.onnx"
 
@@ -91,12 +96,15 @@ class WebConfig:
             )
         self.correction_data_dir.mkdir(parents=True, exist_ok=True)
         self.feedback_dir.mkdir(parents=True, exist_ok=True)
+        self.inbox_dir.mkdir(parents=True, exist_ok=True)
         self.exports_dir.mkdir(parents=True, exist_ok=True)
         self.main_model_dir.mkdir(parents=True, exist_ok=True)
 
     def dataset_root(self, dataset: str) -> Path:
         if dataset == "train":
             return self.train_data_dir
+        if dataset == "inbox":
+            return self.inbox_dir
         if dataset == "correction":
             return self.correction_data_dir
         raise KeyError(f"unknown dataset: {dataset}")

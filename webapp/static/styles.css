@@ -106,7 +106,7 @@ button { cursor: pointer; }
 .close-file-button:not(:disabled):hover { border-color: var(--danger); background: #fff0f0; }
 .panel-title > span:last-child:not(.source-badge) { color: var(--muted); font-size: 12px; }
 
-.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 10px 10px 3px; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 10px 10px 3px; }
 .tab {
   padding: 8px;
   border: 1px solid var(--line);
