@@ -76,17 +76,17 @@ def match_station_name(lat, lon, stations, tolerance=0.02):
 
 def ReadGPSTimeFromLig(fp):
     GpsTime = {}
-    GpsTime['isTimeValid'] = struct.unpack('b', fp.read(1))[0]
-    GpsTime['isTimeConfirm'] = struct.unpack('b', fp.read(1))[0]
+    GpsTime['isTimeValid'] = struct.unpack('<b', fp.read(1))[0]
+    GpsTime['isTimeConfirm'] = struct.unpack('<b', fp.read(1))[0]
     fp.read(2)
-    GpsTime['Year'] = struct.unpack('i', fp.read(4))[0]
-    GpsTime['Month'] = struct.unpack('i', fp.read(4))[0]
-    GpsTime['Day'] = struct.unpack('i', fp.read(4))[0]
-    GpsTime['Hour'] = struct.unpack('i', fp.read(4))[0]
-    GpsTime['Min'] = struct.unpack('i', fp.read(4))[0]
-    GpsTime['Sec'] = struct.unpack('i', fp.read(4))[0]
+    GpsTime['Year'] = struct.unpack('<i', fp.read(4))[0]
+    GpsTime['Month'] = struct.unpack('<i', fp.read(4))[0]
+    GpsTime['Day'] = struct.unpack('<i', fp.read(4))[0]
+    GpsTime['Hour'] = struct.unpack('<i', fp.read(4))[0]
+    GpsTime['Min'] = struct.unpack('<i', fp.read(4))[0]
+    GpsTime['Sec'] = struct.unpack('<i', fp.read(4))[0]
     fp.read(4)
-    GpsTime['ActPointSec'] = struct.unpack('d', fp.read(8))[0]
+    GpsTime['ActPointSec'] = struct.unpack('<d', fp.read(8))[0]
     Time = ('%02d%02d%02d%02d%02d%010.7f' % (
         GpsTime['Year'], GpsTime['Month'], GpsTime['Day'],
         GpsTime['Hour'], GpsTime['Min'],
@@ -96,52 +96,52 @@ def ReadGPSTimeFromLig(fp):
 
 def ReadPerLigPieceFromLig(fp, version, skip_waveform=False):
     S = {}
-    S['version'] = struct.unpack('i', fp.read(4))[0]
-    S['m_numOfDataOfPerCache'] = struct.unpack('L', fp.read(4))[0]
-    S['m_samplingRate'] = struct.unpack('d', fp.read(8))[0]
-    S['m_preTriggerNum'] = struct.unpack('i', fp.read(4))[0]
-    S['m_numOfData'] = struct.unpack('i', fp.read(4))[0]
-    S['m_numOfChannel'] = struct.unpack('i', fp.read(4))[0]
-    S['m_samplingEventID'] = struct.unpack('i', fp.read(4))[0]
-    S['m_stationName'] = struct.unpack('32c', fp.read(32))[0]
-    S['m_stationID'] = struct.unpack('i', fp.read(4))[0]
-    S['m_isCompress'] = struct.unpack('b', fp.read(1))[0]
+    S['version'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_numOfDataOfPerCache'] = struct.unpack('<I', fp.read(4))[0]
+    S['m_samplingRate'] = struct.unpack('<d', fp.read(8))[0]
+    S['m_preTriggerNum'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_numOfData'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_numOfChannel'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_samplingEventID'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_stationName'] = struct.unpack('<32c', fp.read(32))[0]
+    S['m_stationID'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_isCompress'] = struct.unpack('<b', fp.read(1))[0]
     fp.read(3)
-    S['m_dataSize'] = struct.unpack('i', fp.read(4))[0]
-    S['m_cacheCount'] = struct.unpack('i', fp.read(4))[0]
-    S['m_cachePlace'] = struct.unpack('i', fp.read(4))[0]
-    S['m_meanLevel'] = struct.unpack('i', fp.read(4))[0]
-    S['m_trigLevelUp'] = struct.unpack('i', fp.read(4))[0]
-    S['m_trigLevelDown'] = struct.unpack('i', fp.read(4))[0]
-    S['m_matchFileCacheCount'] = struct.unpack('i', fp.read(4))[0]
+    S['m_dataSize'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_cacheCount'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_cachePlace'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_meanLevel'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_trigLevelUp'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_trigLevelDown'] = struct.unpack('<i', fp.read(4))[0]
+    S['m_matchFileCacheCount'] = struct.unpack('<i', fp.read(4))[0]
     fp.read(4)
     S['m_FirstPointTime'] = ReadGPSTimeFromLig(fp)
     S['m_CurrentGPSTime'] = ReadGPSTimeFromLig(fp)
-    S['m_GPSCurrentLocationLat'] = struct.unpack('d', fp.read(8))[0]
-    S['m_GPSCurrentLocationLon'] = struct.unpack('d', fp.read(8))[0]
-    S['m_state'] = struct.unpack('i', fp.read(4))[0]
+    S['m_GPSCurrentLocationLat'] = struct.unpack('<d', fp.read(8))[0]
+    S['m_GPSCurrentLocationLon'] = struct.unpack('<d', fp.read(8))[0]
+    S['m_state'] = struct.unpack('<i', fp.read(4))[0]
 
     if version == 1001:
         S['offset'] = 2048
         S['m_Digital_Range'] = 2048
         S['m_Range'] = 5
     elif version == 2001:
-        S['offset'] = struct.unpack('i', fp.read(4))[0]
-        S['m_LightningLocationLat'] = struct.unpack('d', fp.read(8))[0]
-        S['m_LightningLocationLon'] = struct.unpack('d', fp.read(8))[0]
-        S['m_Range'] = struct.unpack('d', fp.read(8))[0]
-        S['m_Digital_Range'] = struct.unpack('i', fp.read(4))[0]
-        S['Reserved'] = struct.unpack('224b', fp.read(224))
+        S['offset'] = struct.unpack('<i', fp.read(4))[0]
+        S['m_LightningLocationLat'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_LightningLocationLon'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_Range'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_Digital_Range'] = struct.unpack('<i', fp.read(4))[0]
+        S['Reserved'] = struct.unpack('<224b', fp.read(224))
         S['offset'] = 0
         S['m_Range'] = 10
         S['m_Digital_Range'] = 8192
     elif version == 3001:
-        S['offset'] = struct.unpack('i', fp.read(4))[0]
-        S['m_LightningLocationLat'] = struct.unpack('d', fp.read(8))[0]
-        S['m_LightningLocationLon'] = struct.unpack('d', fp.read(8))[0]
-        S['m_Range'] = struct.unpack('d', fp.read(8))[0]
-        S['m_Digital_Range'] = struct.unpack('i', fp.read(4))[0]
-        S['Reserved'] = struct.unpack('224b', fp.read(224))
+        S['offset'] = struct.unpack('<i', fp.read(4))[0]
+        S['m_LightningLocationLat'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_LightningLocationLon'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_Range'] = struct.unpack('<d', fp.read(8))[0]
+        S['m_Digital_Range'] = struct.unpack('<i', fp.read(4))[0]
+        S['Reserved'] = struct.unpack('<224b', fp.read(224))
 
     fp.read(4)
 
@@ -151,7 +151,7 @@ def ReadPerLigPieceFromLig(fp, version, skip_waveform=False):
     else:
         for i in range(S['m_numOfChannel']):
             cnt = S['m_numOfData']
-            S[str(i)] = struct.unpack(f'{cnt}H', fp.read(cnt * 2))
+            S[str(i)] = struct.unpack(f'<{cnt}H', fp.read(cnt * 2))
     return S
 
 
@@ -162,8 +162,8 @@ def ReadLigFile(FileName, skip_waveform=False):
     """
     with open(FileName, 'rb') as fp:
         Data = {}
-        version = struct.unpack('i', fp.read(4))[0]
-        NumOfPiece = struct.unpack('i', fp.read(4))[0]
+        version = struct.unpack('<i', fp.read(4))[0]
+        NumOfPiece = struct.unpack('<i', fp.read(4))[0]
         fp.read(4)  # firstPieceCacheCount
         fp.read(4)  # lastPieceCacheCount
         fp.read(4)  # FirstPieceCachePlace
@@ -192,14 +192,14 @@ def ReadLigFileWithOffsets(FileName):
 
     fp = io.BytesIO(raw_data)
     header = {}
-    header['version'] = struct.unpack('i', fp.read(4))[0]
-    header['NumOfPiece'] = struct.unpack('i', fp.read(4))[0]
-    header['firstPieceCacheCount'] = struct.unpack('L', fp.read(4))[0]
-    header['lastPieceCacheCount'] = struct.unpack('L', fp.read(4))[0]
-    header['FirstPieceCachePlace'] = struct.unpack('L', fp.read(4))[0]
-    header['LastPieceCachePlace'] = struct.unpack('L', fp.read(4))[0]
-    header['SamplingEventID'] = struct.unpack('i', fp.read(4))[0]
-    header['StationID'] = struct.unpack('i', fp.read(4))[0]
+    header['version'] = struct.unpack('<i', fp.read(4))[0]
+    header['NumOfPiece'] = struct.unpack('<i', fp.read(4))[0]
+    header['firstPieceCacheCount'] = struct.unpack('<I', fp.read(4))[0]
+    header['lastPieceCacheCount'] = struct.unpack('<I', fp.read(4))[0]
+    header['FirstPieceCachePlace'] = struct.unpack('<I', fp.read(4))[0]
+    header['LastPieceCachePlace'] = struct.unpack('<I', fp.read(4))[0]
+    header['SamplingEventID'] = struct.unpack('<i', fp.read(4))[0]
+    header['StationID'] = struct.unpack('<i', fp.read(4))[0]
     header['m_firstPieceTime'] = ReadGPSTimeFromLig(fp)
     header['m_lastPieceTime'] = ReadGPSTimeFromLig(fp)
 
@@ -310,10 +310,10 @@ def repacklig(pulse, time_str, lig_head_path):
         YMDHMS = [int(time_str[:2]), int(time_str[2:4]), int(time_str[4:6]),
                    int(time_str[6:8]), int(time_str[8:10]), int(float(time_str[10:12]))]
         Sec = float(time_str[12:])
-        PieceYMDHMS = struct.pack('6i4x', *YMDHMS)
-        PieceSec = struct.pack('d', Sec)
+        PieceYMDHMS = struct.pack('<6i4x', *YMDHMS)
+        PieceSec = struct.pack('<d', Sec)
         piece = pulse.tolist()
-        pieceFile = lig_head + struct.pack('16000H', *piece)
+        pieceFile = lig_head + struct.pack('<16000H', *piece)
         pieceFile = pieceFile[:108] + PieceYMDHMS + PieceSec + pieceFile[108 + 36:]
         return pieceFile
     except Exception:

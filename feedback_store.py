@@ -221,7 +221,7 @@ class FeedbackStore:
             )
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) "
-                "VALUES('last_training_reason', '等待应用退出后优化')"
+                "VALUES('last_training_reason', '等待纠错模型训练')"
             )
             row = connection.execute(
                 "SELECT * FROM feedback_records WHERE waveform_hash=?", (waveform_hash,)
@@ -238,6 +238,13 @@ class FeedbackStore:
     def list_records(self, enabled_only: bool = False) -> list[FeedbackRecord]:
         records, _ = self.list_records_with_failures(enabled_only)
         return records
+
+    def count_records(self, enabled_only: bool = False) -> int:
+        query = "SELECT COUNT(*) FROM feedback_records"
+        if enabled_only:
+            query += " WHERE enabled=1"
+        with self.connect() as connection:
+            return int(connection.execute(query).fetchone()[0])
 
     def list_records_with_failures(
         self, enabled_only: bool = False
@@ -275,7 +282,7 @@ class FeedbackStore:
             )
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) "
-                "VALUES('last_training_reason', '等待应用退出后优化')"
+                "VALUES('last_training_reason', '等待纠错模型训练')"
             )
         return True
 
@@ -302,7 +309,7 @@ class FeedbackStore:
             )
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) "
-                "VALUES('last_training_reason', '等待应用退出后优化')"
+                "VALUES('last_training_reason', '等待纠错模型训练')"
             )
             row = connection.execute(
                 "SELECT * FROM feedback_records WHERE waveform_hash=?", (waveform_hash,)

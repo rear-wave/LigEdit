@@ -1,0 +1,14 @@
+.git
+.github
+.claude
+.pytest_cache
+.workbuddy
+.worktrees
+__pycache__
+*.pyc
+*.pyo
+build
+dist
+*.spec
+*.log
+.env

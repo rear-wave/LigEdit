@@ -2,30 +2,30 @@
 
 ## Project Structure & Module Organization
 
-LigEdit is a Python 3.11 desktop application for viewing and processing `.lig` lightning-waveform files. `lig_editor.py` is the primary entry point, while `main_window.py` and `waveform_widget.py` implement the PyQt5/pyqtgraph interface. Keep binary parsing, signal processing, station matching, and shared time utilities in `lig_parser.py`. Batch workflows belong in `pipeline.py`; their Qt wrappers live in `pipeline_dialog.py`. The `analytics/` package separates core trace, clustering, and analysis logic (`*_core.py`) from dialogs (`*_dialog.py`). Runtime assets such as `LigHead.lig`, `Limitbyt`, `站点经纬度.txt`, and `checkpoints/` are bundled by PyInstaller.
+LigEdit is a Python 3.11 LAN web application for `.lig` lightning waveforms. `webapp/app.py` defines the FastAPI routes, `webapp/service.py` owns file access and classification workflows, and `webapp/static/` contains the browser UI. Keep binary parsing and signal utilities in `lig_parser.py`, ONNX inference in `classify_module.py`, and feedback persistence/training in `feedback_store.py`, `correction_model.py`, and `feedback_training.py`. The older PyQt entry points remain available for compatibility, but new user-facing work should target the Web application. Tests live in `tests/`; model assets live in `checkpoints/`.
+
+## Data & Configuration
+
+Large datasets are host data, never repository content. Defaults are `Desktop\train_data` (read-only training data) and `Desktop\correct_data` (writable corrections). The latter stores runtime state in `.ligedit/` and exports in `exports/`. Override locations with the `LIGEDIT_*` variables documented in `.env.example`. API file access must remain confined to these configured roots.
 
 ## Build, Test, and Development Commands
 
-Activate the expected environment before development:
-
 ```powershell
-conda activate lightning
-python lig_editor.py                 # launch the GUI
-python lig_editor.py sample.lig      # launch and open a file
-python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py
-build.bat                            # create dist\LigEdit.exe on Windows
+pip install -r requirements-web.txt
+run_web.bat                         # local server on 0.0.0.0:8088
+run_web_docker.bat                  # build and run the recommended container
+python -m compileall -q webapp lig_parser.py classify_module.py
+python -m pytest -q
 ```
 
-The environment requires PyQt5, pyqtgraph, NumPy, SciPy, pandas, scikit-learn, openpyxl, and ONNX Runtime. `build.bat` installs PyInstaller if necessary.
+Use one Uvicorn worker because the ONNX session and correction trainer are process-local. Do not restore PyInstaller as the primary deployment path.
 
-## Coding Style & Naming Conventions
+## Coding Style & Testing
 
-Use four-space indentation and PEP 8 spacing. Prefer `snake_case` for functions, methods, and variables; `PascalCase` for Qt widgets and worker classes; and `UPPER_SNAKE_CASE` for constants. Prefix private helpers and callbacks with `_`. Preserve established public names such as `ReadLigFile` when compatibility matters. Keep computation in parser/core modules and UI/thread orchestration in dialog modules. No formatter or linter is currently configured, so match nearby code and keep imports grouped by standard library, third-party, and local modules.
+Use four-space indentation, PEP 8 spacing, `snake_case` for functions and variables, `PascalCase` for classes, and `UPPER_SNAKE_CASE` for constants. Keep HTTP handlers thin and place synchronous business logic in `LigEditService`. Frontend code uses dependency-free HTML, CSS, and JavaScript so LAN clients require only a browser.
 
-## Testing Guidelines
-
-There is no automated test suite or coverage threshold. At minimum, run the compile command above and manually exercise affected GUI paths with representative `.lig` files. For parser or analytics changes, verify malformed/empty input and output-file behavior. New automated tests should use `pytest`, live under `tests/`, and follow `test_<module>.py` and `test_<behavior>()` naming.
+Add `pytest` coverage for API service behavior, path confinement, binary portability, feedback persistence, and malformed input. Run tests plus a Docker health check with a representative `.lig` file before merging.
 
 ## Commit & Pull Request Guidelines
 
-History follows concise Conventional Commit-style subjects, commonly `feat:`, `fix:`, and `chore:` (often followed by a Chinese summary). Keep each commit focused. Pull requests should explain the user-visible change, affected modules, and manual validation; link relevant issues and include screenshots for GUI changes. Call out changes to binary assets, model checkpoints, or PyInstaller resource lists explicitly. Do not commit `build/`, `dist/`, virtual environments, logs, or local IDE settings.
+Use concise Conventional Commit subjects such as `feat: add LAN waveform API` or `fix: use fixed-width LIG fields`. Pull requests must describe user-visible behavior, external-data impacts, validation commands, and screenshots for frontend changes. Never commit datasets, SQLite feedback files, generated exports, build output, logs, secrets, or local IDE settings.

@@ -22,6 +22,7 @@ __pycache__/
 .env
 .venv/
 venv/
+webapp-data/
 
 # Windows
 *.exe

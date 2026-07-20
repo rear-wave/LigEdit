@@ -36,6 +36,8 @@ def test_upsert_deduplicates_and_preserves_created_time(tmp_path):
     assert second.created_at == first.created_at
     assert second.corrected_label == "PNBE"
     assert len(store.list_records()) == 1
+    assert store.count_records() == 1
+    assert store.count_records(enabled_only=True) == 1
     np.testing.assert_array_equal(second.waveform, waveform)
     assert store.is_dirty()
 
@@ -48,6 +50,7 @@ def test_cancel_suppresses_then_upsert_reenables(tmp_path):
     )
     assert store.cancel_feedback(record.waveform_hash)
     assert store.get_record(record.waveform_hash).enabled is False
+    assert store.count_records(enabled_only=True) == 0
     store.upsert_feedback(
         waveform, "a.lig", 0, "t", "base-a", "NCG", 0.7, PROBS, "IC"
     )

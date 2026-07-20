@@ -28,7 +28,7 @@ def SaveLigFile(output_path, raw_data, header_size, piece_offsets, deleted_indic
     total = len(piece_offsets)
     new_num = total - len(deleted_indices)
     new_data = bytearray(raw_data[:header_size])
-    struct.pack_into('i', new_data, 4, new_num)
+    struct.pack_into('<i', new_data, 4, new_num)
     deleted_set = set(deleted_indices)
     for i, (start, end) in enumerate(piece_offsets):
         if i not in deleted_set:
@@ -55,7 +55,7 @@ def MergeLigFiles(filepaths, output_path):
     all_pieces.sort(key=lambda x: x[0])
 
     new_data = bytearray(first_raw_data[:header_size])
-    struct.pack_into('i', new_data, 4, len(all_pieces))
+    struct.pack_into('<i', new_data, 4, len(all_pieces))
 
     for _, piece_bytes in all_pieces:
         new_data.extend(piece_bytes)

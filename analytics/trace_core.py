@@ -280,7 +280,7 @@ def write_event_output(event_idx: int, event: dict,
     # 构建 .lig 文件
     with open(lig_head_path, 'rb') as fh:
         global_header = bytearray(fh.read())
-    struct.pack_into('i', global_header, 4, len(station_matches))
+    struct.pack_into('<i', global_header, 4, len(station_matches))
 
     pieces_bytes = []
     for match in station_matches:
