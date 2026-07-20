@@ -9,8 +9,10 @@ echo Building LigEdit Web container...
 docker build -t ligedit-web .
 if errorlevel 1 exit /b 1
 docker rm -f ligedit-web >nul 2>nul
-docker run -d --name ligedit-web --restart unless-stopped -p %LIGEDIT_WEB_PORT%:8000 -v "%TRAIN_DATA%:/data/train:ro" -v "%CORRECTION_DATA%:/data/correction" ligedit-web
+docker run -d --name ligedit-web --restart unless-stopped -p %LIGEDIT_WEB_PORT%:8000 -v "%TRAIN_DATA%:/data/train:ro" -v "%CORRECTION_DATA%:/data/correction" -e LIGEDIT_BASE_MODEL_PATH=/data/correction/.ligedit/main_model/current.onnx -e LIGEDIT_BASE_MODEL_METADATA_PATH=/data/correction/.ligedit/main_model/current.json -e LIGEDIT_AUTO_CORRECTION_TRAINING=1 ligedit-web
 if errorlevel 1 exit /b 1
+call "%~dp0install_training_tasks.bat"
+if errorlevel 1 echo Warning: web service is running, but the 22:00 main-model task was not installed.
 echo LigEdit Web is running at http://127.0.0.1:%LIGEDIT_WEB_PORT%
 echo LAN clients: http://SERVER-LAN-IP:%LIGEDIT_WEB_PORT%
 echo Logs: docker logs -f ligedit-web

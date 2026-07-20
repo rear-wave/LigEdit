@@ -14,7 +14,8 @@
     </div>
     <div class="top-actions">
       <span id="serverStatus" class="status-pill">连接中</span>
-      <span id="trainingStatus" class="status-pill muted">纠错模型</span>
+      <span id="mainTrainingStatus" class="status-pill muted">主模型：等待状态</span>
+      <span id="trainingStatus" class="status-pill muted">纠错模型：等待状态</span>
       <button id="trainButton" class="button primary">训练纠错模型</button>
     </div>
   </header>
@@ -69,10 +70,20 @@
       <div class="detail-grid">
         <article class="panel classification-card">
           <div class="panel-title"><span>分类结果</span><span id="sourceBadge" class="source-badge">—</span></div>
-          <div class="classification-main">
-            <strong id="effectiveLabel">—</strong>
-            <span id="basePrediction">基础模型尚未运行</span>
+          <div class="model-results">
+            <div class="model-result main-result">
+              <span>主模型结果</span>
+              <strong id="mainModelLabel">—</strong>
+              <small id="mainModelMeta">尚未运行</small>
+            </div>
+            <div class="model-arrow">→</div>
+            <div class="model-result correction-result">
+              <span>纠错模型结果</span>
+              <strong id="correctionModelLabel">—</strong>
+              <small id="correctionModelMeta">尚未运行</small>
+            </div>
           </div>
+          <div class="probability-title">主模型类别概率</div>
           <div id="probabilityBars" class="probability-bars"></div>
           <div class="correction-actions">
             <span>人工纠正为</span>

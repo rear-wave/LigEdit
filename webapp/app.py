@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -31,11 +32,21 @@ class ExportRequest(BaseModel):
 def create_app(config: WebConfig | None = None) -> FastAPI:
     config = config or WebConfig.from_env()
     service = LigEditService(config)
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI):
+        service.start_scheduler()
+        try:
+            yield
+        finally:
+            service.stop_scheduler()
+
     application = FastAPI(
         title="LigEdit Web API",
         version="1.0.0",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
     application.state.config = config
     application.state.service = service
@@ -118,6 +129,10 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     @application.get("/api/training")
     def training_status():
         return service.training_status()
+
+    @application.get("/api/automation")
+    def automation_status():
+        return service.automation_status()
 
     @application.post("/api/training")
     def train():

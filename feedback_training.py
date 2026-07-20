@@ -91,7 +91,18 @@ def run_feedback_training(feedback_dir=None) -> TrainingOutcome:
     store = FeedbackStore(root / "feedback.sqlite3")
     generation = int(store.get_state("active_generation") or 0)
     if not store.is_dirty():
-        return TrainingOutcome("no_changes", generation, 0, "clean")
+        enabled_count = store.count_records(enabled_only=True)
+        current_hash = get_base_model_hash()
+        compatible = (
+            enabled_count == 0
+            or load_active_index(root, current_hash) is not None
+        )
+        if compatible:
+            reason = "没有新增或修改的纠错记录"
+            _write_status(store, "no_changes", reason)
+            return TrainingOutcome(
+                "no_changes", generation, enabled_count, reason
+            )
 
     logger = _configure_logging(root)
     try:
@@ -108,7 +119,10 @@ def run_feedback_training(feedback_dir=None) -> TrainingOutcome:
 
             if records:
                 predictions = classify_batch_detailed(
-                    [record.waveform for record in records]
+                    [record.waveform for record in records],
+                    daylights=[
+                        _event_is_daylight(record.event_time) for record in records
+                    ],
                 )
                 rows = [
                     CorrectionRow(
@@ -155,3 +169,14 @@ def run_feedback_training(feedback_dir=None) -> TrainingOutcome:
         logger.exception("feedback training failed")
         _write_status(store, "failed", reason)
         return TrainingOutcome("failed", generation, 0, reason)
+
+
+def _event_is_daylight(event_time: str) -> bool:
+    """Match the main model's UTC-to-China daylight feature."""
+    try:
+        hour = int(str(event_time)[6:8])
+        minute = int(str(event_time)[8:10])
+    except (TypeError, ValueError):
+        return False
+    local_hour = (hour + 8 + minute / 60.0) % 24
+    return 5.5 <= local_hour < 19.0

@@ -17,6 +17,17 @@ class FakeSession:
         return [logits, features]
 
 
+class FakeDualSession:
+    def run(self, _outputs, inputs):
+        assert set(inputs) == {"local", "global_view", "daylight"}
+        assert inputs["local"].shape[1:] == (1, 8000)
+        assert inputs["global_view"].shape[1:] == (1, 2000)
+        assert inputs["daylight"].tolist() == [[1.0]]
+        logits = np.array([[3.0, 0.0, 1.0, 0.5, -1.0]], np.float32)
+        features = np.array([[0.0, 2.0]], np.float32)
+        return [logits, features]
+
+
 def test_detailed_batch_returns_probabilities_and_features(monkeypatch):
     monkeypatch.setattr(classify_module, "_session", FakeSession())
     monkeypatch.setattr(classify_module, "_class_names", list(classify_module.CLASS_NAMES))
@@ -26,6 +37,29 @@ def test_detailed_batch_returns_probabilities_and_features(monkeypatch):
     assert results[0].label == "NCG"
     assert len(results[0].probabilities) == 5
     np.testing.assert_allclose(results[0].feature, [0.6, 0.8], atol=1e-6)
+
+
+def test_detailed_batch_supports_latest_dual_view_model(monkeypatch):
+    monkeypatch.setattr(classify_module, "_session", FakeDualSession())
+    monkeypatch.setattr(classify_module, "_model_path", None)
+    monkeypatch.setattr(classify_module, "_model_schema", "ligedit_main_model_v2")
+    monkeypatch.setattr(classify_module, "_model_metadata", {
+        "preprocess_config": {
+            "local_length": 8000,
+            "global_length": 2000,
+            "use_filter": False,
+            "cutoff_hz": 120000.0,
+            "sample_rate_hz": 5000000.0,
+        }
+    })
+    monkeypatch.setattr(
+        classify_module, "_class_names", list(classify_module.CLASS_NAMES)
+    )
+    result = classify_module.classify_batch_detailed(
+        [np.arange(16000, dtype=np.float32)], daylights=[True]
+    )[0]
+    assert result.label == "IC"
+    np.testing.assert_allclose(result.feature, [0.0, 1.0], atol=1e-6)
 
 
 def test_manual_correction_keeps_base_confidence():

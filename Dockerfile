@@ -7,7 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LIGEDIT_TRAIN_DATA_DIR=/data/train \
     LIGEDIT_CORRECTION_DATA_DIR=/data/correction \
     LIGEDIT_FEEDBACK_DIR=/data/correction/.ligedit \
-    LIGEDIT_EXPORT_DIR=/data/correction/exports
+    LIGEDIT_EXPORT_DIR=/data/correction/exports \
+    LIGEDIT_BASE_MODEL_PATH=/data/correction/.ligedit/main_model/current.onnx \
+    LIGEDIT_BASE_MODEL_METADATA_PATH=/data/correction/.ligedit/main_model/current.json \
+    LIGEDIT_AUTO_CORRECTION_TRAINING=1
 
 WORKDIR /app
 

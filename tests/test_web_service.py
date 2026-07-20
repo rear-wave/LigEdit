@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from classify_module import BasePrediction
+from classify_module import BasePrediction, PredictionResult
 from webapp.config import WebConfig
 from webapp.service import LigDocument, LigEditService, _decimate
 
@@ -92,6 +92,38 @@ def test_feedback_uses_external_correction_database(tmp_path, monkeypatch):
     assert result["base_label"] == "NNBE"
     assert (config.feedback_dir / "feedback.sqlite3").is_file()
     assert service.training_status()["record_count"] == 1
+
+
+def test_piece_summary_exposes_main_and_correction_results(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    source = config.train_data_dir / "sample.lig"
+    source.touch()
+    service = LigEditService(config)
+    document = _document(source)
+    prediction = PredictionResult(
+        base_label="NNBE",
+        base_confidence=0.8,
+        probabilities=(0.03, 0.05, 0.8, 0.07, 0.05),
+        feature=np.array([1.0, 0.0], dtype=np.float32),
+        effective_label="IC",
+        source="adapter",
+        correction_similarity=0.94,
+    )
+    monkeypatch.setattr(service, "_load_document", lambda *_args: document)
+    monkeypatch.setattr(
+        service, "_effective_predictions", lambda _document: [prediction, prediction]
+    )
+
+    classification = service.list_pieces("train", "sample.lig")["pieces"][0][
+        "classification"
+    ]
+    assert classification["main_model"]["label"] == "NNBE"
+    assert classification["correction_model"] == {
+        "label": "IC",
+        "applied": True,
+        "source": "adapter",
+        "similarity": 0.94,
+    }
 
 
 def test_export_keeps_selected_pieces_under_external_export_dir(

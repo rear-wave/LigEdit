@@ -102,6 +102,32 @@ def test_clean_feedback_store_is_noop(tmp_path):
     assert outcome.status == "no_changes"
 
 
+def test_clean_feedback_retrains_after_main_model_changes(tmp_path, monkeypatch):
+    from classify_module import BasePrediction
+
+    store = FeedbackStore(tmp_path / "feedback.sqlite3")
+    waveform = np.arange(64, dtype=np.uint16)
+    store.upsert_feedback(
+        waveform, "a.lig", 0, "160101000000.0", "base-a", "NCG", 0.7,
+        (0.1, 0.7, 0.1, 0.05, 0.05), "PCG",
+    )
+    store.mark_clean(1)
+    monkeypatch.setattr("feedback_training.get_base_model_hash", lambda: "base-b")
+    monkeypatch.setattr(
+        "feedback_training.classify_batch_detailed",
+        lambda _waveforms, daylights: [
+            BasePrediction(
+                "NCG", 0.7, (0.1, 0.7, 0.1, 0.05, 0.05),
+                np.array([1.0, 0.0], dtype=np.float32),
+            )
+        ],
+    )
+
+    outcome = run_feedback_training(tmp_path)
+
+    assert outcome.status != "no_changes"
+
+
 def test_all_cancelled_feedback_builds_empty_generation(tmp_path, monkeypatch):
     store = FeedbackStore(tmp_path / "feedback.sqlite3")
     record = store.upsert_feedback(

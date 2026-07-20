@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path, PurePath
 import re
@@ -29,6 +30,12 @@ from lig_parser import (
     time_classifier_display,
 )
 from webapp.config import WebConfig
+from webapp.scheduler import (
+    CHINA_TIMEZONE,
+    CorrectionTrainingScheduler,
+    next_daily_22,
+    next_hour,
+)
 
 
 @dataclass
@@ -41,6 +48,7 @@ class LigDocument:
     piece_offsets: list
     header_size: int
     base_predictions: list | None = None
+    base_model_hash: str | None = None
 
 
 def _json_scalar(value: Any):
@@ -96,6 +104,27 @@ class LigEditService:
         self._correction_signature = None
         self._training_lock = Lock()
         self._training_thread: Thread | None = None
+        os.environ.setdefault(
+            "LIGEDIT_BASE_MODEL_PATH", str(self.config.main_model_path)
+        )
+        os.environ.setdefault(
+            "LIGEDIT_BASE_MODEL_METADATA_PATH",
+            str(self.config.main_model_metadata_path),
+        )
+        self._scheduler = CorrectionTrainingScheduler(
+            self.start_training,
+            lambda: self.feedback_store.get_state("auto_correction_slot"),
+            lambda value: self.feedback_store.set_state(
+                "auto_correction_slot", value
+            ),
+            enabled=self.config.auto_correction_training,
+        )
+
+    def start_scheduler(self) -> None:
+        self._scheduler.start()
+
+    def stop_scheduler(self) -> None:
+        self._scheduler.stop()
 
     def _resolve_dataset_file(self, dataset: str, relative_path: str) -> Path:
         root = self.config.dataset_root(dataset).resolve()
@@ -184,12 +213,33 @@ class LigEditService:
         return values
 
     def _base_predictions(self, document: LigDocument):
-        if document.base_predictions is None:
+        active_hash = get_base_model_hash()
+        if (
+            document.base_predictions is not None
+            and document.base_model_hash is None
+        ):
+            # Supports pre-classified/injected documents while normal parsed
+            # documents always begin without predictions.
+            document.base_model_hash = active_hash
+        if (
+            document.base_predictions is None
+            or document.base_model_hash != active_hash
+        ):
             with self._inference_lock:
-                if document.base_predictions is None:
+                active_hash = get_base_model_hash()
+                if (
+                    document.base_predictions is None
+                    or document.base_model_hash != active_hash
+                ):
                     document.base_predictions = classify_batch_detailed(
-                        self._waveforms(document), batch_size=256
+                        self._waveforms(document),
+                        batch_size=256,
+                        daylights=[
+                            time_classifier_display(str(event_time)) == "白天"
+                            for event_time, _piece in document.pieces
+                        ],
                     )
+                    document.base_model_hash = get_base_model_hash()
         return document.base_predictions
 
     def _get_correction_context(self):
@@ -198,6 +248,7 @@ class LigEditService:
         signature = (
             database.stat().st_mtime_ns if database.exists() else None,
             active.stat().st_mtime_ns if active.exists() else None,
+            get_base_model_hash(),
         )
         with self._cache_lock:
             if (
@@ -264,6 +315,19 @@ class LigEditService:
                     "source": prediction.source,
                     "similarity": prediction.correction_similarity,
                     "probabilities": dict(zip(CLASS_NAMES, prediction.probabilities)),
+                    "main_model": {
+                        "label": prediction.base_label,
+                        "confidence": prediction.base_confidence,
+                        "probabilities": dict(
+                            zip(CLASS_NAMES, prediction.probabilities)
+                        ),
+                    },
+                    "correction_model": {
+                        "label": prediction.effective_label,
+                        "applied": prediction.source != "base",
+                        "source": prediction.source,
+                        "similarity": prediction.correction_similarity,
+                    },
                 }
             summaries.append(item)
         return {
@@ -329,6 +393,20 @@ class LigEditService:
                 "source": effective.source,
                 "similarity": effective.correction_similarity,
                 "probabilities": dict(zip(CLASS_NAMES, effective.probabilities)),
+                "main_model": {
+                    "label": effective.base_label,
+                    "confidence": effective.base_confidence,
+                    "probabilities": dict(
+                        zip(CLASS_NAMES, effective.probabilities)
+                    ),
+                },
+                "correction_model": {
+                    "label": effective.effective_label,
+                    "applied": effective.source != "base",
+                    "source": effective.source,
+                    "similarity": effective.correction_similarity,
+                    "generation": self._get_correction_context().generation,
+                },
             },
         }
 
@@ -389,7 +467,7 @@ class LigEditService:
             for record in reversed(self.feedback_store.list_records())
         ]
 
-    def training_status(self) -> dict:
+    def correction_training_status(self) -> dict:
         running = bool(
             self._training_thread is not None and self._training_thread.is_alive()
         )
@@ -406,12 +484,67 @@ class LigEditService:
             "record_count": self.feedback_store.count_records(),
         }
 
-    def start_training(self) -> dict:
+    def main_training_status(self) -> dict:
+        status = {
+            "status": "waiting",
+            "running": False,
+            "reason": "等待每日 22:00 自动训练",
+            "time": None,
+        }
+        path = self.config.main_training_status_path
+        if path.is_file():
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(value, dict):
+                    status.update(value)
+            except (OSError, ValueError):
+                status["status"] = "status_error"
+                status["reason"] = "主模型状态文件无法读取"
+        schedule_path = self.config.main_model_dir / "schedule.json"
+        if schedule_path.is_file():
+            try:
+                schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+                updated_at = datetime.fromisoformat(schedule["updated_at"])
+                recent = (
+                    datetime.now(updated_at.tzinfo) - updated_at
+                ).total_seconds() < 120
+                status["scheduler_active"] = bool(
+                    schedule.get("active") and recent
+                )
+                status["scheduler_mode"] = schedule.get("mode")
+                status["scheduler_pid"] = schedule.get("pid")
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                status["scheduler_active"] = False
+        status["model_hash"] = get_base_model_hash()
+        status["model_available"] = self.config.main_model_path.is_file()
+        return status
+
+    def automation_status(self) -> dict:
+        now = datetime.now(CHINA_TIMEZONE)
+        return {
+            "timezone": "Asia/Shanghai",
+            "correction_enabled": self.config.auto_correction_training,
+            "correction_schedule": "每逢整点",
+            "next_correction_training": next_hour(now).isoformat(),
+            "main_schedule": "每天 22:00",
+            "next_main_training": next_daily_22(now).isoformat(),
+        }
+
+    def training_status(self) -> dict:
+        correction = self.correction_training_status()
+        return {
+            **correction,
+            "correction": correction,
+            "main": self.main_training_status(),
+            "automation": self.automation_status(),
+        }
+
+    def start_training(self, reason: str = "Web 端已提交训练") -> dict:
         with self._training_lock:
             if self._training_thread is not None and self._training_thread.is_alive():
                 return self.training_status()
             self.feedback_store.set_state("last_training_status", "queued")
-            self.feedback_store.set_state("last_training_reason", "Web 端已提交训练")
+            self.feedback_store.set_state("last_training_reason", reason)
 
             def train():
                 with self._inference_lock:

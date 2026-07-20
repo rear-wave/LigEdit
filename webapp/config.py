@@ -27,6 +27,7 @@ class WebConfig:
     host: str = "0.0.0.0"
     port: int = 8088
     max_cached_files: int = 4
+    auto_correction_training: bool = True
 
     @classmethod
     def from_env(cls) -> "WebConfig":
@@ -61,7 +62,27 @@ class WebConfig:
             max_cached_files=max(
                 1, int(os.environ.get("LIGEDIT_MAX_CACHED_FILES", "4"))
             ),
+            auto_correction_training=(
+                os.environ.get("LIGEDIT_AUTO_CORRECTION_TRAINING", "1").strip()
+                not in {"0", "false", "False", "no", "off"}
+            ),
         )
+
+    @property
+    def main_model_dir(self) -> Path:
+        return self.feedback_dir / "main_model"
+
+    @property
+    def main_model_path(self) -> Path:
+        return self.main_model_dir / "current.onnx"
+
+    @property
+    def main_model_metadata_path(self) -> Path:
+        return self.main_model_dir / "current.json"
+
+    @property
+    def main_training_status_path(self) -> Path:
+        return self.main_model_dir / "status.json"
 
     def ensure_directories(self) -> None:
         if not self.train_data_dir.is_dir():
@@ -71,6 +92,7 @@ class WebConfig:
         self.correction_data_dir.mkdir(parents=True, exist_ok=True)
         self.feedback_dir.mkdir(parents=True, exist_ok=True)
         self.exports_dir.mkdir(parents=True, exist_ok=True)
+        self.main_model_dir.mkdir(parents=True, exist_ok=True)
 
     def dataset_root(self, dataset: str) -> Path:
         if dataset == "train":

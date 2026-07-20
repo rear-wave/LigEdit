@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import logging
+from threading import RLock
 
 import numpy as np
 
@@ -138,6 +139,64 @@ def preprocess_batch(pieces, use_filter=True, cut_peak=True,
     return pieces
 
 
+def _robust_normalize_batch(values):
+    centered = values - np.median(values, axis=1, keepdims=True)
+    scale = np.quantile(np.abs(centered), 0.95, axis=1, keepdims=True)
+    return (centered / np.maximum(scale, 1e-6)).astype(np.float32)
+
+
+def preprocess_dual_view_batch(pieces, local_length=8000, global_length=2000,
+                               use_filter=True, cutoff_hz=120000.0,
+                               sample_rate_hz=5000000.0):
+    """Match ligClassify's signed local/global five-class preprocessing."""
+    values = np.asarray(pieces, dtype=np.float32)
+    if values.ndim == 1:
+        values = values.reshape(1, -1)
+    if values.ndim != 2 or values.shape[1] == 0:
+        raise ValueError("waveforms must be a non-empty two-dimensional batch")
+    if use_filter:
+        from scipy.signal import butter, sosfiltfilt
+        sos = butter(
+            2,
+            float(cutoff_hz) / (float(sample_rate_hz) / 2.0),
+            btype='low',
+            output='sos',
+        )
+        values = sosfiltfilt(sos, values, axis=-1).astype(np.float32)
+
+    rows, source_length = values.shape
+    local = np.zeros((rows, int(local_length)), dtype=np.float32)
+    centered = values - np.median(values, axis=1, keepdims=True)
+    peaks = np.argmax(np.abs(centered), axis=1)
+    before = int(local_length) // 4
+    for row_index, peak in enumerate(peaks):
+        if source_length <= int(local_length):
+            local[row_index, :source_length] = values[row_index]
+        else:
+            start = min(
+                max(int(peak) - before, 0), source_length - int(local_length)
+            )
+            local[row_index] = values[
+                row_index, start:start + int(local_length)
+            ]
+
+    if source_length == int(global_length):
+        global_view = values.copy()
+    elif (
+        source_length > int(global_length)
+        and source_length % int(global_length) == 0
+    ):
+        width = source_length // int(global_length)
+        global_view = values.reshape(rows, int(global_length), width).mean(axis=2)
+    else:
+        source_axis = np.linspace(0.0, 1.0, source_length)
+        target_axis = np.linspace(0.0, 1.0, int(global_length))
+        global_view = np.stack([
+            np.interp(target_axis, source_axis, row) for row in values
+        ]).astype(np.float32)
+    return _robust_normalize_batch(local), _robust_normalize_batch(global_view)
+
+
 # ============================================================================
 #                          模型加载 (ONNX Runtime 懒加载单例)
 # ============================================================================
@@ -145,6 +204,11 @@ def preprocess_batch(pieces, use_filter=True, cut_peak=True,
 _session = None
 _class_names = None
 _model_hash = None
+_model_signature = None
+_model_path = None
+_model_schema = None
+_model_metadata = None
+_model_lock = RLock()
 
 # 默认类别名 (硬编码，与 checkpoint 中一致)
 CLASS_NAMES = ('IC', 'NCG', 'NNBE', 'PCG', 'PNBE')
@@ -169,7 +233,32 @@ def _get_resource_path(relative_path):
     return os.path.normpath(os.path.join(base_path, relative_path))
 
 
-def load_model(checkpoint_path=None):
+def _configured_model_paths(checkpoint_path=None):
+    if checkpoint_path is not None:
+        path = os.path.abspath(os.fspath(checkpoint_path))
+        metadata = os.environ.get("LIGEDIT_BASE_MODEL_METADATA_PATH")
+        if not metadata:
+            metadata = os.path.splitext(path)[0] + ".json"
+        return path, os.path.abspath(metadata)
+
+    configured = os.environ.get("LIGEDIT_BASE_MODEL_PATH")
+    if configured and os.path.isfile(configured):
+        metadata = os.environ.get("LIGEDIT_BASE_MODEL_METADATA_PATH")
+        if not metadata:
+            metadata = os.path.splitext(configured)[0] + ".json"
+        return os.path.abspath(configured), os.path.abspath(metadata)
+    return (
+        _get_resource_path("checkpoints/ligclassify_legacy.onnx"),
+        _get_resource_path("checkpoints/ligclassify_legacy.json"),
+    )
+
+
+def _checkpoint_signature(path):
+    stat = os.stat(path)
+    return os.path.abspath(path), stat.st_mtime_ns, stat.st_size
+
+
+def load_model(checkpoint_path=None, force=False):
     """
     懒加载分类模型 (ONNX Runtime 单例)。
 
@@ -180,9 +269,7 @@ def load_model(checkpoint_path=None):
         (session, class_names, 'cpu')
     """
     global _session, _class_names, _model_hash
-
-    if _session is not None:
-        return _session, _class_names, 'cpu'
+    global _model_signature, _model_path, _model_schema, _model_metadata
 
     try:
         # PyInstaller 打包后，.pyd 加载时需要能找到同级目录下的 DLL
@@ -197,43 +284,62 @@ def load_model(checkpoint_path=None):
         detail = preload_error or str(e)
         raise ImportError(f"ONNX Runtime 加载失败（详情: {detail}）") from e
 
-    if checkpoint_path is None:
-        checkpoint_path = _get_resource_path("checkpoints/ligclassify_legacy.onnx")
-
+    checkpoint_path, metadata_path = _configured_model_paths(checkpoint_path)
     if not os.path.exists(checkpoint_path):
         raise FileNotFoundError(f"ONNX 模型不存在: {checkpoint_path}")
-
-    model_hash = _sha256_file(checkpoint_path)
-    default_checkpoint = os.path.basename(checkpoint_path) == 'ligclassify_legacy.onnx'
-    if default_checkpoint:
-        metadata_path = _get_resource_path("checkpoints/ligclassify_legacy.json")
+    signature = _checkpoint_signature(checkpoint_path)
+    with _model_lock:
+        if not force and _session is not None and signature == _model_signature:
+            return _session, _class_names, 'cpu'
         if not os.path.exists(metadata_path):
             raise FileNotFoundError(f"ONNX 模型元数据不存在: {metadata_path}")
         with open(metadata_path, 'r', encoding='utf-8') as handle:
             metadata = json.load(handle)
-        if metadata.get('schema') != 'ligedit_base_model_v1':
+        model_hash = _sha256_file(checkpoint_path)
+        schema = metadata.get('schema')
+        supported = {
+            'ligedit_base_model_v1': 'legacy_minmax_8000_v1',
+            'ligedit_main_model_v2': 'five_class_dual_view_v1',
+        }
+        if schema not in supported:
             raise ValueError("不支持的基础模型元数据")
         if tuple(metadata.get('class_names', ())) != CLASS_NAMES:
             raise ValueError("基础模型类别顺序不正确")
-        if metadata.get('preprocess_schema') != 'legacy_minmax_8000_v1':
+        if metadata.get('preprocess_schema') != supported[schema]:
             raise ValueError("基础模型预处理版本不正确")
         if metadata.get('onnx_sha256') != model_hash:
             raise ValueError("基础模型校验失败")
 
-    logger.info(f"加载 ONNX 模型: {checkpoint_path}")
-    _session = ort.InferenceSession(checkpoint_path, providers=['CPUExecutionProvider'])
-    _class_names = _DEFAULT_CLASS_NAMES
-    _model_hash = model_hash
+        logger.info(f"加载 ONNX 模型: {checkpoint_path}")
+        candidate = ort.InferenceSession(
+            checkpoint_path, providers=['CPUExecutionProvider']
+        )
+        expected_inputs = (
+            {'waveform'} if schema == 'ligedit_base_model_v1'
+            else {'local', 'global_view', 'daylight'}
+        )
+        actual_inputs = {item.name for item in candidate.get_inputs()}
+        if actual_inputs != expected_inputs:
+            raise ValueError(f"ONNX模型输入不匹配: {sorted(actual_inputs)}")
+        _session = candidate
+        _class_names = _DEFAULT_CLASS_NAMES
+        _model_hash = model_hash
+        _model_signature = signature
+        _model_path = checkpoint_path
+        _model_schema = schema
+        _model_metadata = metadata
 
-    logger.info(f"ONNX 模型加载完成: {len(_class_names)} 类 {_class_names}")
-    return _session, _class_names, 'cpu'
+        logger.info(f"ONNX 模型加载完成: {len(_class_names)} 类 {_class_names}")
+        return _session, _class_names, 'cpu'
 
 
 def _ensure_model(checkpoint_path=None):
     """确保模型已加载"""
-    if _session is None:
-        return load_model(checkpoint_path)
-    return _session, _class_names, 'cpu'
+    # A path-less session is an explicitly injected in-memory session (used by
+    # tests and embedders); it cannot be checked for filesystem replacement.
+    if _session is not None and _model_path is None:
+        return _session, _class_names, 'cpu'
+    return load_model(checkpoint_path)
 
 
 def is_model_loaded():
@@ -242,12 +348,16 @@ def is_model_loaded():
 
 
 def get_base_model_hash():
-    """Return the SHA-256 identity of the active frozen ONNX model."""
-    global _model_hash
-    if _model_hash is None:
-        path = _get_resource_path("checkpoints/ligclassify_legacy.onnx")
-        if os.path.exists(path):
-            _model_hash = _sha256_file(path)
+    """Return the SHA-256 identity, noticing atomically replaced models."""
+    global _model_hash, _model_signature
+    path, _metadata = _configured_model_paths()
+    if not os.path.exists(path):
+        return ''
+    signature = _checkpoint_signature(path)
+    if _model_hash is None or signature != _model_signature:
+        _model_hash = _sha256_file(path)
+        if _session is None:
+            _model_signature = signature
     return _model_hash or ''
 
 
@@ -510,6 +620,9 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
             base_predictions = classify_batch_detailed(
                 chunk_waveforms, checkpoint_path=checkpoint_path,
                 batch_size=batch_size,
+                daylights=[
+                    _event_is_daylight(item[2]) for item in all_meta[start:end]
+                ],
             )
             predictions = apply_feedback_batch(
                 chunk_waveforms, base_predictions, correction_context
@@ -568,7 +681,8 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
 #                          批量原始波形分类 (用于文件加载时预分类)
 # ============================================================================
 
-def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256):
+def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256,
+                            daylights=None):
     """Batch inference returning base probabilities and encoder features."""
     session, class_names, _ = _ensure_model(checkpoint_path)
 
@@ -582,14 +696,45 @@ def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256):
         L = min(len(wf), max_len)
         wf_array[i, :L] = wf[:L]
 
-    wf_proc = preprocess_batch(wf_array, normalize_mode='minmax')
+    if daylights is None:
+        daylight_values = np.zeros((len(waveforms), 1), dtype=np.float32)
+    else:
+        if len(daylights) != len(waveforms):
+            raise ValueError("daylights and waveforms must have equal lengths")
+        daylight_values = np.asarray(daylights, dtype=np.float32).reshape(-1, 1)
+
+    with _model_lock:
+        schema = _model_schema
+        metadata = dict(_model_metadata or {})
+    if schema == 'ligedit_main_model_v2':
+        config = metadata.get('preprocess_config') or {}
+        local, global_view = preprocess_dual_view_batch(
+            wf_array,
+            local_length=int(config.get('local_length', 8000)),
+            global_length=int(config.get('global_length', 2000)),
+            use_filter=bool(config.get('use_filter', True)),
+            cutoff_hz=float(config.get('cutoff_hz', 120000.0)),
+            sample_rate_hz=float(config.get('sample_rate_hz', 5000000.0)),
+        )
+    else:
+        wf_proc = preprocess_batch(wf_array, normalize_mode='minmax')
 
     results = []
-    N = len(wf_proc)
+    N = len(waveforms)
     for s in range(0, N, batch_size):
         e = min(s + batch_size, N)
-        x = wf_proc[s:e].reshape(-1, 1, 8000).astype(np.float32)
-        outputs = session.run(None, {'waveform': x})
+        if schema == 'ligedit_main_model_v2':
+            inputs = {
+                'local': local[s:e].reshape(-1, 1, 8000).astype(np.float32),
+                'global_view': global_view[s:e].reshape(
+                    -1, 1, 2000
+                ).astype(np.float32),
+                'daylight': daylight_values[s:e].astype(np.float32),
+            }
+        else:
+            x = wf_proc[s:e].reshape(-1, 1, 8000).astype(np.float32)
+            inputs = {'waveform': x}
+        outputs = session.run(None, inputs)
         if len(outputs) < 2:
             raise ValueError("ONNX模型缺少纠错特征输出")
         logits, features = outputs[0], np.asarray(outputs[1], dtype=np.float32)
@@ -627,14 +772,27 @@ def classify_batch_raw(waveforms, checkpoint_path=None, batch_size=256):
 
 
 def classify_batch_with_feedback(waveforms, checkpoint_path=None, batch_size=256,
-                                 feedback_dir=None, context=None):
+                                 feedback_dir=None, context=None, daylights=None):
     """Run the base model and return labels corrected by local feedback."""
     base_predictions = classify_batch_detailed(
-        waveforms, checkpoint_path=checkpoint_path, batch_size=batch_size
+        waveforms,
+        checkpoint_path=checkpoint_path,
+        batch_size=batch_size,
+        daylights=daylights,
     )
     return apply_feedback_batch(
         waveforms, base_predictions, context=context, feedback_dir=feedback_dir
     )
+
+
+def _event_is_daylight(event_time):
+    try:
+        hour = int(str(event_time)[6:8])
+        minute = int(str(event_time)[8:10])
+    except (TypeError, ValueError):
+        return False
+    local_hour = (hour + 8 + minute / 60.0) % 24
+    return 5.5 <= local_hour < 19.0
 
 
 def get_correction_model_info(feedback_dir=None):

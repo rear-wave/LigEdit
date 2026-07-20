@@ -217,7 +217,10 @@ function renderPieces() {
     copy.innerHTML = `<strong>${escapeHtml(piece.display_time)}</strong><small>#${piece.index + 1} · ${piece.daynight} · ${piece.sample_count} 点</small>`;
     const tag = document.createElement("span");
     tag.className = `class-tag${corrected ? " corrected" : ""}`;
-    tag.textContent = piece.classification?.label || "—";
+    const mainLabel = piece.classification?.main_model?.label || piece.classification?.base_label || "—";
+    const correctionLabel = piece.classification?.correction_model?.label || piece.classification?.label || "—";
+    tag.textContent = `${mainLabel} → ${correctionLabel}`;
+    tag.title = `主模型 ${mainLabel}；纠错模型 ${correctionLabel}`;
     row.append(checkbox, copy, tag);
     row.addEventListener("click", () => selectPiece(piece.index));
     row.addEventListener("dblclick", () => {
@@ -248,13 +251,18 @@ function renderDetail() {
   $("pieceTitle").textContent = `${piece.display_time} · #${piece.index + 1}`;
   $("pieceSubtitle").textContent = `${state.currentFile} · ${piece.daynight}`;
   const classification = piece.classification;
-  $("effectiveLabel").textContent = classification.label;
-  $("basePrediction").textContent = `基础 ${classification.base_label} · ${(classification.confidence * 100).toFixed(1)}%`;
+  const main = classification.main_model || { label: classification.base_label, confidence: classification.confidence, probabilities: classification.probabilities };
+  const correction = classification.correction_model || { label: classification.label, source: classification.source, similarity: classification.similarity };
+  $("mainModelLabel").textContent = main.label;
+  $("mainModelMeta").textContent = `置信度 ${(main.confidence * 100).toFixed(1)}%`;
+  $("correctionModelLabel").textContent = correction.label;
   const sourceNames = { base: "基础模型", manual_exact: "人工纠正", adapter: "纠错模型" };
+  const similarity = correction.similarity === null || correction.similarity === undefined ? "" : ` · 相似度 ${(correction.similarity * 100).toFixed(1)}%`;
+  $("correctionModelMeta").textContent = `${sourceNames[correction.source] || correction.source}${similarity}`;
   $("sourceBadge").textContent = sourceNames[classification.source] || classification.source;
   $("sourceBadge").style.background = classification.source === "base" ? "#edf1f3" : "#fce8e3";
   $("sourceBadge").style.color = classification.source === "base" ? "#617078" : "#a73520";
-  renderProbabilities(classification.probabilities);
+  renderProbabilities(main.probabilities);
   $("cancelCorrectionButton").classList.toggle("hidden", classification.source !== "manual_exact");
   const metadata = { "发生时间": piece.display_time, "昼夜": piece.daynight, "原始点数": piece.waveform.original_sample_count, ...piece.metadata };
   const list = $("metadataList");
@@ -304,6 +312,13 @@ async function correctPiece(index, label) {
     if (summary?.classification) {
       summary.classification.label = label;
       summary.classification.source = "manual_exact";
+      summary.classification.correction_model = {
+        ...(summary.classification.correction_model || {}),
+        label,
+        applied: true,
+        source: "manual_exact",
+        similarity: null,
+      };
     }
     toast(`已记录：#${index + 1} → ${label}`);
     await selectPiece(index);
@@ -373,9 +388,14 @@ async function refreshHealth() {
 
 function updateTrainingStatus(training) {
   const labels = { activated: "模型已激活", pending: "有待训练纠错", queued: "训练已排队", retained: "保留现有模型", failed: "训练失败", no_changes: "模型已是最新", idle: "尚未训练" };
-  $("trainingStatus").textContent = training.running ? "模型训练中…" : `${labels[training.status] || training.status} · ${training.record_count} 条 · G${training.generation}`;
-  $("trainButton").disabled = training.running || !training.dirty;
-  $("trainButton").title = training.reason || "";
+  const correction = training.correction || training;
+  const main = training.main || {};
+  $("trainingStatus").textContent = correction.running ? "纠错模型：训练中…" : `纠错模型：${labels[correction.status] || correction.status} · ${correction.record_count} 条 · G${correction.generation}`;
+  const mainLabels = { activated: "已激活", preparing: "准备数据", training: "训练中", exporting: "导出中", failed: "失败", waiting: "等待 22:00" };
+  $("mainTrainingStatus").textContent = `主模型：${mainLabels[main.status] || main.status || "等待 22:00"}`;
+  $("mainTrainingStatus").title = `${main.reason || "每天 22:00 自动训练"}${training.automation?.next_main_training ? `；下次 ${new Date(training.automation.next_main_training).toLocaleString()}` : ""}`;
+  $("trainButton").disabled = correction.running || !correction.dirty;
+  $("trainButton").title = correction.reason || "";
 }
 
 async function exportPieces(mode) {
@@ -465,8 +485,10 @@ function clearDetail() {
   state.plot = null;
   $("pieceTitle").textContent = "请选择波形";
   $("pieceSubtitle").textContent = "从左侧选择服务器上的数据文件";
-  $("effectiveLabel").textContent = "—";
-  $("basePrediction").textContent = "基础模型尚未运行";
+  $("mainModelLabel").textContent = "—";
+  $("mainModelMeta").textContent = "尚未运行";
+  $("correctionModelLabel").textContent = "—";
+  $("correctionModelMeta").textContent = "尚未运行";
   $("probabilityBars").replaceChildren();
   $("plotEmpty").classList.remove("hidden");
   const canvas = $("waveformCanvas");
