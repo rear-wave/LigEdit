@@ -16,6 +16,8 @@ const state = {
   searchTimer: null,
   filesCollapsed: false,
   dragDepth: 0,
+  fileRequestToken: 0,
+  selectionRequestToken: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -81,6 +83,7 @@ function bindEvents() {
   $("collapseFilesButton").addEventListener("click", () => {
     setFilesCollapsed(!state.filesCollapsed);
   });
+  $("closeLigButton").addEventListener("click", closeLig);
   $("importFileButton").addEventListener("click", () => $("uploadInput").click());
   $("uploadInput").addEventListener("change", (event) => {
     const files = [...event.target.files];
@@ -123,6 +126,7 @@ function setFilesCollapsed(collapsed) {
   const button = $("collapseFilesButton");
   button.title = state.filesCollapsed ? "展开数据文件栏" : "收起数据文件栏";
   button.setAttribute("aria-label", button.title);
+  button.textContent = state.filesCollapsed ? "☰" : "‹";
 }
 
 function bindFileDrop() {
@@ -160,14 +164,10 @@ function renderDatasetTabs() {
     button.className = `tab${dataset.id === state.dataset ? " active" : ""}`;
     button.textContent = dataset.label;
     button.addEventListener("click", () => {
+      releaseCurrentDocument();
       state.dataset = dataset.id;
-      state.currentFile = null;
-      state.pieces = [];
-      state.currentPiece = null;
-      state.checked.clear();
-      state.deleted.clear();
+      resetOpenFile(false);
       renderDatasetTabs();
-      clearDetail();
       loadFiles(false);
     });
     container.append(button);
@@ -216,6 +216,11 @@ function renderFiles() {
 }
 
 async function openFile(path) {
+  if (state.currentFile && state.currentFile !== path) {
+    releaseCurrentDocument();
+  }
+  const requestToken = ++state.fileRequestToken;
+  state.selectionRequestToken += 1;
   state.currentFile = path;
   state.currentPiece = null;
   state.checked.clear();
@@ -223,17 +228,56 @@ async function openFile(path) {
   renderFiles();
   setBusy("正在解析并分类波形…");
   $("currentFileTitle").textContent = path.split("/").pop();
+  $("closeLigButton").disabled = false;
   try {
     const result = await api(`/api/files/${state.dataset}/${encodePath(path)}/pieces`);
+    if (requestToken !== state.fileRequestToken || state.currentFile !== path) return;
     state.pieces = result.pieces;
     $("pieceCount").textContent = result.piece_count;
     renderPieces();
     setFilesCollapsed(true);
     if (state.pieces.length) selectPiece(state.pieces[0].index);
   } catch (error) {
+    if (requestToken !== state.fileRequestToken) return;
     setBusy(error.message);
     toast(error.message, true);
   }
+}
+
+function releaseCurrentDocument() {
+  if (!state.currentFile) return;
+  const dataset = state.dataset;
+  const path = state.currentFile;
+  api(`/api/files/${dataset}/${encodePath(path)}/session`, {
+    method: "DELETE",
+  }).catch(() => {});
+}
+
+function resetOpenFile(expandFiles = true) {
+  state.fileRequestToken += 1;
+  state.selectionRequestToken += 1;
+  state.currentFile = null;
+  state.pieces = [];
+  state.currentPiece = null;
+  state.checked.clear();
+  state.deleted.clear();
+  state.plot = null;
+  $("currentFileTitle").textContent = "波形片段";
+  $("pieceCount").textContent = "0";
+  $("closeLigButton").disabled = true;
+  $("pieceList").className = "piece-list empty-state";
+  $("pieceList").textContent = "请选择一个 .lig 文件";
+  renderFiles();
+  clearDetail();
+  if (expandFiles) setFilesCollapsed(false);
+}
+
+async function closeLig() {
+  if (!state.currentFile) return;
+  const name = state.currentFile.split("/").pop();
+  releaseCurrentDocument();
+  resetOpenFile(true);
+  toast(`已关闭 ${name}`);
 }
 
 function renderPieces() {
@@ -283,13 +327,22 @@ function renderPieces() {
 
 async function selectPiece(index) {
   if (!state.currentFile) return;
+  const requestToken = ++state.selectionRequestToken;
+  const selectedFile = state.currentFile;
+  const selectedDataset = state.dataset;
   try {
-    const detail = await api(`/api/files/${state.dataset}/${encodePath(state.currentFile)}/piece/${index}`);
+    const detail = await api(`/api/files/${selectedDataset}/${encodePath(selectedFile)}/piece/${index}`);
+    if (
+      requestToken !== state.selectionRequestToken
+      || state.currentFile !== selectedFile
+      || state.dataset !== selectedDataset
+    ) return;
     state.currentPiece = detail;
     state.zoomY = 1;
     renderPieces();
     renderDetail();
   } catch (error) {
+    if (requestToken !== state.selectionRequestToken) return;
     toast(error.message, true);
   }
 }
@@ -502,8 +555,9 @@ async function uploadFiles(files) {
       imported.push(result);
     }
     toast(`已导入 ${imported.length} 个 .lig 文件到纠错数据集`);
+    releaseCurrentDocument();
     state.dataset = "correction";
-    state.currentFile = null;
+    resetOpenFile(false);
     state.fileQuery = "";
     $("fileSearch").value = "";
     renderDatasetTabs();

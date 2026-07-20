@@ -208,6 +208,12 @@ class LigEditService:
                 self._cache.popitem(last=False)
         return document
 
+    def close_document(self, dataset: str, relative_path: str) -> bool:
+        """Release a parsed LIG document and its cached model predictions."""
+        path = self._resolve_dataset_file(dataset, relative_path).resolve()
+        with self._cache_lock:
+            return self._cache.pop(path, None) is not None
+
     @staticmethod
     def _waveforms(document: LigDocument) -> list[np.ndarray]:
         values = []

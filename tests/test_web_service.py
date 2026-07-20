@@ -77,6 +77,18 @@ def test_file_listing_is_paginated_and_confined_to_dataset(tmp_path):
         service._resolve_dataset_file("train", "../outside.lig")
 
 
+def test_close_document_releases_cached_file(tmp_path):
+    config = _config(tmp_path)
+    source = config.train_data_dir / "sample.lig"
+    source.touch()
+    service = LigEditService(config)
+    service._cache[source.resolve()] = _document(source.resolve())
+
+    assert service.close_document("train", "sample.lig") is True
+    assert source.resolve() not in service._cache
+    assert service.close_document("train", "sample.lig") is False
+
+
 def test_feedback_uses_external_correction_database(tmp_path, monkeypatch):
     config = _config(tmp_path)
     source = config.train_data_dir / "sample.lig"
@@ -218,5 +230,6 @@ def test_fastapi_factory_registers_api_and_static_routes(tmp_path):
     assert "/api/feedback" in paths
     assert "/api/training" in paths
     assert "/api/correction-imports" in paths
+    assert "/api/files/{dataset}/{file_path:path}/session" in paths
     assert "/api/files/{dataset}/{file_path:path}/piece/{piece_index}" in paths
     assert "/api/uploads" in paths

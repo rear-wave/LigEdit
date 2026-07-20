@@ -113,6 +113,10 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     ):
         return service.get_piece(dataset, file_path, piece_index, max_points)
 
+    @application.delete("/api/files/{dataset}/{file_path:path}/session")
+    def close_file(dataset: str, file_path: str):
+        return {"closed": service.close_document(dataset, file_path)}
+
     @application.post("/api/feedback")
     def save_feedback(request: FeedbackRequest):
         return service.save_feedback(
