@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 echo ============================================
 echo   LigEdit - Build EXE (Windows)
 echo ============================================
@@ -14,7 +15,7 @@ echo Building LigEdit.exe ...
 echo.
 
 pyinstaller --onefile --windowed --name LigEdit --clean ^
-    --runtime-hook runtime_hook_onnx.py ^
+    --runtime-hook=runtime_hook_onnx.py ^
     --hidden-import=PyQt5 --hidden-import=PyQt5.QtCore --hidden-import=PyQt5.QtGui --hidden-import=PyQt5.QtWidgets ^
     --hidden-import=PyQt5.sip ^
     --hidden-import=pyqtgraph ^
@@ -32,22 +33,33 @@ pyinstaller --onefile --windowed --name LigEdit --clean ^
     --hidden-import=analytics.cluster_dialog --hidden-import=analytics.analyse_core ^
     --hidden-import=analytics.analyse_dialog ^
     --hidden-import=classify_module --hidden-import=classify_dialog ^
+    --hidden-import=feedback_store --hidden-import=correction_model ^
+    --hidden-import=feedback_training --hidden-import=feedback_dialog ^
     --collect-binaries onnxruntime ^
     --add-data "LigHead.lig;." --add-data "Limitbyt;." --add-data "站点经纬度.txt;." ^
-    --add-data "checkpoints/resnet.onnx;checkpoints" ^
+    --add-data "checkpoints/ligclassify_legacy.onnx;checkpoints" ^
+    --add-data "checkpoints/ligclassify_legacy.json;checkpoints" ^
     --exclude-module=matplotlib --exclude-module=tkinter ^
     --exclude-module=torch --exclude-module=IPython --exclude-module=PIL ^
-    main_window.py
+    --exclude-module=pytest --exclude-module=setuptools ^
+    lig_editor.py
+
+set BUILD_EXIT=%errorlevel%
 
 echo.
-if exist "dist\LigEdit.exe" (
-    echo ============================================
-    echo   SUCCESS: dist\LigEdit.exe
-    echo ============================================
-) else (
-    echo ============================================
-    echo   FAILED - check errors above
-    echo ============================================
-)
+if not %BUILD_EXIT% equ 0 goto build_failed
+if not exist "dist\LigEdit.exe" goto build_failed
+echo ============================================
+echo   SUCCESS: dist\LigEdit.exe
+echo ============================================
+goto build_done
+
+:build_failed
+echo ============================================
+echo   FAILED - check errors above
+echo ============================================
+exit /b 1
+
+:build_done
 
 pause

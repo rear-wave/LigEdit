@@ -56,10 +56,11 @@ def test_cancel_suppresses_then_upsert_reenables(tmp_path):
 
 def test_export_omits_waveform_blob_and_absolute_path(tmp_path):
     store = FeedbackStore(tmp_path / "feedback.sqlite3")
-    store.upsert_feedback(
-        np.arange(8, dtype=np.uint16), "a.lig", 1, "t", "m", "NCG", 0.7,
+    record = store.upsert_feedback(
+        np.arange(8, dtype=np.uint16), "C:/private/data/a.lig", 1, "t", "m", "NCG", 0.7,
         PROBS, "PCG"
     )
+    assert record.source_name == "a.lig"
     output = tmp_path / "feedback.csv"
     store.export_csv(output)
     with output.open(encoding="utf-8", newline="") as handle:
@@ -116,3 +117,4 @@ def test_mark_clean_records_generation(tmp_path):
     store.mark_clean(4)
     assert store.is_dirty() is False
     assert store.get_state("active_generation") == "4"
+    assert store.get_state("training_revision") == "large-dataset-v3"

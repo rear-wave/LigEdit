@@ -24,10 +24,22 @@ from PyQt5.QtWidgets import (
 import pyqtgraph as pg
 
 CATEGORY_COLORS = [
-    ('#4fc3f7', '浅蓝'), ('#66bb6a', '绿色'), ('#ffa726', '橙色'),
-    ('#ef5350', '红色'), ('#ab47bc', '紫色'), ('#26c6da', '青色'),
-    ('#ffca28', '黄色'), ('#8d6e63', '棕色'),
+    ('#2C3E50', '深蓝'), ('#E74C3C', '朱红'), ('#27AE60', '翠绿'),
+    ('#2980B9', '钢蓝'), ('#8E44AD', '紫罗兰'), ('#D35400', '橘棕'),
+    ('#16A085', '青绿'), ('#C0392B', '暗红'),
+    ('#7F8C8D', '灰'), ('#F39C12', '金'),
 ]
+
+# 科学论文风格配色
+SCI_COLORS = [
+    '#2C3E50', '#E74C3C', '#27AE60', '#2980B9',
+    '#8E44AD', '#D35400', '#16A085', '#C0392B',
+]
+
+SCI_BG = '#FFFFFF'
+SCI_GRID = '#E8E8E8'
+SCI_TEXT = '#333333'
+SCI_BORDER = '#CCCCCC'
 
 
 # ============================================================================
@@ -99,11 +111,12 @@ class PieChartWidget(QWidget):
 
         start_angle = 0
         for idx, (label, value) in enumerate(self.data.items()):
-            color = QColor(CATEGORY_COLORS[idx % len(CATEGORY_COLORS)][0])
+            cname = SCI_COLORS[idx % len(SCI_COLORS)]
+            color = QColor(cname)
             span = int(value / total * 360 * 16)
 
             painter.setBrush(QBrush(color))
-            painter.setPen(QPen(QColor('#1e1e2e'), 2))
+            painter.setPen(QPen(QColor('#FFFFFF'), 1.5))
             painter.drawPie(cx - radius, cy - radius, radius * 2, radius * 2,
                             -start_angle, -span)
 
@@ -114,7 +127,7 @@ class PieChartWidget(QWidget):
 
             pct = value / total * 100
             if pct > 5:
-                painter.setPen(QPen(QColor('white')))
+                painter.setPen(QPen(QColor(SCI_TEXT)))
                 font = QFont("Microsoft YaHei", 9, QFont.Bold)
                 painter.setFont(font)
                 painter.drawText(lx - 40, ly - 8, 80, 16, Qt.AlignCenter, f"{pct:.1f}%")
@@ -122,16 +135,17 @@ class PieChartWidget(QWidget):
             start_angle += span
 
         # 图例
-        painter.setPen(QPen(QColor('#e0e0e0')))
+        painter.setPen(QPen(QColor(SCI_TEXT)))
         font = QFont("Microsoft YaHei", 9)
         painter.setFont(font)
         legend_y = h - len(self.data) * 20 - 10
         for idx, (label, value) in enumerate(self.data.items()):
-            color = QColor(CATEGORY_COLORS[idx % len(CATEGORY_COLORS)][0])
+            cname = SCI_COLORS[idx % len(SCI_COLORS)]
+            color = QColor(cname)
             painter.setBrush(QBrush(color))
-            painter.setPen(QPen(QColor('#1e1e2e'), 1))
+            painter.setPen(QPen(QColor(SCI_BORDER), 1))
             painter.drawRect(10, legend_y + idx * 20, 12, 12)
-            painter.setPen(QPen(QColor('#e0e0e0')))
+            painter.setPen(QPen(QColor(SCI_TEXT)))
             pct = value / total * 100
             painter.drawText(28, legend_y + idx * 20 + 12,
                              f"{label} ({value}, {pct:.1f}%)")
@@ -323,6 +337,37 @@ class AnalyseDialog(QDialog):
         if f:
             edit.setText(f)
 
+    def _setup_scientific_plot(self, plot_widget, xlabel, ylabel):
+        """统一设置科学论文风格的图表样式"""
+        plot_widget.setBackground(SCI_BG)
+        plot_widget.showGrid(x=True, y=True, alpha=0.3)
+        plot_widget.getPlotItem().getAxis('bottom').setPen(pg.mkPen(color=SCI_BORDER, width=1))
+        plot_widget.getPlotItem().getAxis('left').setPen(pg.mkPen(color=SCI_BORDER, width=1))
+        plot_widget.getPlotItem().getAxis('bottom').setTextPen(pg.mkPen(color=SCI_TEXT))
+        plot_widget.getPlotItem().getAxis('left').setTextPen(pg.mkPen(color=SCI_TEXT))
+        plot_widget.getPlotItem().setContentsMargins(10, 10, 10, 10)
+        # 轴标签
+        label_style = {'color': SCI_TEXT, 'font-size': '11pt'}
+        plot_widget.setLabel('bottom', xlabel, **label_style)
+        plot_widget.setLabel('left', ylabel, **label_style)
+
+    def _add_kde_curve(self, plot_widget, data, color, linestyle=Qt.SolidLine):
+        """在直方图上叠加KDE平滑曲线"""
+        if len(data) < 2:
+            return
+        try:
+            from scipy.stats import gaussian_kde
+            kde = gaussian_kde(data)
+            x_range = np.linspace(min(data), max(data), 200)
+            y_kde = kde(x_range)
+            # 缩放到和直方图可比的高度
+            hist_y, _ = np.histogram(data, bins=20)
+            scale = max(hist_y) / max(y_kde) if max(y_kde) > 0 else 1
+            pen = pg.mkPen(color=color, width=2, style=linestyle)
+            plot_widget.plot(x_range, y_kde * scale, pen=pen)
+        except Exception:
+            pass
+
     def _run_analysis(self):
         lig_dir = self.lig_dir_edit.text().strip()
         lightning_dir = self.match_dir_edit.text().strip()
@@ -439,7 +484,8 @@ class AnalyseDialog(QDialog):
 
         self.cat_table.setRowCount(len(cat_summary))
         for idx, (cat_name, cs) in enumerate(cat_summary.items()):
-            color = QColor(CATEGORY_COLORS[idx % len(CATEGORY_COLORS)][0])
+            cname = SCI_COLORS[idx % len(SCI_COLORS)]
+            color = QColor(cname)
             name_item = QTableWidgetItem(cat_name)
             name_item.setForeground(color)
             self.cat_table.setItem(idx, 0, name_item)
@@ -462,7 +508,9 @@ class AnalyseDialog(QDialog):
         if not distance_results:
             return
 
-        # 分组柱状图：多分类时并排显示，避免叠加挤压
+        self._setup_scientific_plot(self.dist_plot, '距离 (km)', '事件数')
+
+        # 分组柱状图
         categories_list = [c for c in categories
                            if any(r.get('category') == c for r in distance_results)]
         n_cats = max(len(categories_list), 1)
@@ -483,23 +531,33 @@ class AnalyseDialog(QDialog):
                 y, _ = np.histogram(cat_dists, bins=bin_edges)
                 x_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
                 offset = (cat_idx - (n_cats - 1) / 2) * offset_step
-                color = QColor(CATEGORY_COLORS[cat_idx % len(CATEGORY_COLORS)][0])
-                brush = pg.mkBrush(color.red(), color.green(), color.blue(), 180)
-                pen = pg.mkPen(color.lighter(130), width=1)
+                cname = SCI_COLORS[cat_idx % len(SCI_COLORS)]
+                color = QColor(cname)
+                brush = pg.mkBrush(color.red(), color.green(), color.blue(), 160)
+                pen = pg.mkPen(color.darker(130), width=0.5)
                 bar = pg.BarGraphItem(x=x_centers + offset, height=y,
                                       width=bar_width, brush=brush, pen=pen)
                 self.dist_plot.addItem(bar)
+
+            # 图例
+            self.dist_plot.addLegend(offset=(0, 5))
+            for cat_idx, cat_name in enumerate(categories_list):
+                cname = SCI_COLORS[cat_idx % len(SCI_COLORS)]
+                col = QColor(cname)
+                self.dist_plot.plot([], [], pen=None, symbol='s',
+                                    symbolBrush=pg.mkBrush(col.red(), col.green(), col.blue(), 160),
+                                    symbolSize=10, name=cat_name)
         else:
             distances = [r['distance_km'] for r in distance_results]
             y, x = np.histogram(distances, bins=20)
             width = np.diff(x)[0] * 0.85 if len(x) > 1 else 1
-            brush = pg.mkBrush(100, 150, 255, 180)
-            pen = pg.mkPen(QColor('#4fc3f7').lighter(130), width=1)
+            color = QColor(SCI_COLORS[0])
+            brush = pg.mkBrush(color.red(), color.green(), color.blue(), 150)
+            pen = pg.mkPen(color.darker(130), width=0.5)
             bar = pg.BarGraphItem(x=x[:-1], height=y, width=width, brush=brush, pen=pen)
             self.dist_plot.addItem(bar)
+            self._add_kde_curve(self.dist_plot, distances, SCI_COLORS[0])
 
-        self.dist_plot.setLabel('bottom', '距离 (km)')
-        self.dist_plot.setLabel('left', '数量')
         self.dist_plot.autoRange()
 
         self.dist_table.setRowCount(len(distance_results))
@@ -520,7 +578,8 @@ class AnalyseDialog(QDialog):
         if not current_results:
             return
 
-        # 分组柱状图：多分类时并排显示
+        self._setup_scientific_plot(self.current_plot, '峰值电压 (V)', '事件数')
+
         categories_list = [c for c in categories
                            if any(r.get('category') == c for r in current_results)]
         n_cats = max(len(categories_list), 1)
@@ -541,23 +600,32 @@ class AnalyseDialog(QDialog):
                 y, _ = np.histogram(cat_volts, bins=bin_edges)
                 x_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
                 offset = (cat_idx - (n_cats - 1) / 2) * offset_step
-                color = QColor(CATEGORY_COLORS[cat_idx % len(CATEGORY_COLORS)][0])
-                brush = pg.mkBrush(color.red(), color.green(), color.blue(), 180)
-                pen = pg.mkPen(color.lighter(130), width=1)
+                cname = SCI_COLORS[cat_idx % len(SCI_COLORS)]
+                color = QColor(cname)
+                brush = pg.mkBrush(color.red(), color.green(), color.blue(), 160)
+                pen = pg.mkPen(color.darker(130), width=0.5)
                 bar = pg.BarGraphItem(x=x_centers + offset, height=y,
                                       width=bar_width, brush=brush, pen=pen)
                 self.current_plot.addItem(bar)
+
+            self.current_plot.addLegend(offset=(0, 5))
+            for cat_idx, cat_name in enumerate(categories_list):
+                cname = SCI_COLORS[cat_idx % len(SCI_COLORS)]
+                col = QColor(cname)
+                self.current_plot.plot([], [], pen=None, symbol='s',
+                                       symbolBrush=pg.mkBrush(col.red(), col.green(), col.blue(), 160),
+                                       symbolSize=10, name=cat_name)
         else:
             voltages = [r['peak_voltage'] for r in current_results]
             y, x = np.histogram(voltages, bins=20)
             width = np.diff(x)[0] * 0.85 if len(x) > 1 else 1
-            brush = pg.mkBrush(102, 187, 106, 180)
-            pen = pg.mkPen(QColor('#66bb6a').lighter(130), width=1)
+            color = QColor(SCI_COLORS[1])
+            brush = pg.mkBrush(color.red(), color.green(), color.blue(), 150)
+            pen = pg.mkPen(color.darker(130), width=0.5)
             bar = pg.BarGraphItem(x=x[:-1], height=y, width=width, brush=brush, pen=pen)
             self.current_plot.addItem(bar)
+            self._add_kde_curve(self.current_plot, voltages, SCI_COLORS[1])
 
-        self.current_plot.setLabel('bottom', '峰值电压 (V)')
-        self.current_plot.setLabel('left', '数量')
         self.current_plot.autoRange()
 
         self.current_table.setRowCount(len(current_results))
@@ -573,11 +641,13 @@ class AnalyseDialog(QDialog):
         if not independent_results:
             return
 
+        self._setup_scientific_plot(self.indep_plot, '事件索引', '附近闪电数')
+
         for cat_idx, (cat_name, cat_results) in enumerate(results.get('category_independent', {}).items()):
-            color = QColor(CATEGORY_COLORS[cat_idx % len(CATEGORY_COLORS)][0])
+            cname = SCI_COLORS[cat_idx % len(SCI_COLORS)]
+            color = QColor(cname)
             indep_x, indep_y = [], []
             dep_x, dep_y = [], []
-            # 预建立索引映射 r → global_idx
             idx_map = {id(r): i for i, r in enumerate(independent_results)}
             for r in cat_results:
                 global_idx = idx_map.get(id(r), 0)
@@ -591,24 +661,27 @@ class AnalyseDialog(QDialog):
             if indep_x:
                 self.indep_plot.addItem(pg.ScatterPlotItem(
                     x=indep_x, y=indep_y,
-                    brush=pg.mkBrush(color.red(), color.green(), color.blue(), 200),
-                    pen=pg.mkPen(None), size=8))
+                    pen=pg.mkPen(color=color, width=1),
+                    brush=pg.mkBrush(color.red(), color.green(), color.blue(), 180),
+                    size=10, symbol='o', name=f'{cat_name} (独立)'))
             if dep_x:
-                darker = color.darker(150)
                 self.indep_plot.addItem(pg.ScatterPlotItem(
                     x=dep_x, y=dep_y,
-                    brush=pg.mkBrush(darker.red(), darker.green(), darker.blue(), 200),
-                    pen=pg.mkPen(QColor('#ef5350'), width=1), size=8))
+                    pen=pg.mkPen(color='#999', width=1),
+                    brush=pg.mkBrush(color.red(), color.green(), color.blue(), 80),
+                    size=8, symbol='d', name=f'{cat_name} (非独立)'))
 
-        self.indep_plot.setLabel('bottom', '事件索引')
-        self.indep_plot.setLabel('left', '附近闪电数')
+        if results.get('category_independent'):
+            self.indep_plot.addLegend(offset=(0, 5))
+
+        self.indep_plot.autoRange()
 
         self.indep_table.setRowCount(len(independent_results))
         for i, r in enumerate(independent_results):
             self.indep_table.setItem(i, 0, QTableWidgetItem(r['final_time']))
             self.indep_table.setItem(i, 1, QTableWidgetItem(r.get('category', '')))
             is_indep = QTableWidgetItem("是" if r['is_independent'] else "否")
-            is_indep.setForeground(QColor('#66bb6a') if r['is_independent'] else QColor('#ef5350'))
+            is_indep.setForeground(QColor('#27AE60') if r['is_independent'] else QColor('#E74C3C'))
             self.indep_table.setItem(i, 2, is_indep)
             self.indep_table.setItem(i, 3, QTableWidgetItem(str(r['nearby_count'])))
             nearby = r.get('nearby_lightnings', [])

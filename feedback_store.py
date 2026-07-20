@@ -14,6 +14,7 @@ import numpy as np
 
 
 CLASS_NAMES = ("IC", "NCG", "NNBE", "PCG", "PNBE")
+CORRECTION_TRAINING_REVISION = "large-dataset-v3"
 
 
 @dataclass(frozen=True)
@@ -123,10 +124,14 @@ class FeedbackStore:
         values = tuple(float(value) for value in probabilities)
         if len(values) != len(CLASS_NAMES):
             raise ValueError("probabilities must contain five values")
+        if not all(np.isfinite(value) and 0.0 <= value <= 1.0 for value in values):
+            raise ValueError("probabilities must be finite values from zero to one")
         return values
 
     @staticmethod
     def _decode_waveform(blob: bytes, sample_count: int) -> np.ndarray:
+        if type(sample_count) is not int or sample_count <= 0:
+            raise ValueError("invalid compressed waveform")
         try:
             decoded = zlib.decompress(blob)
         except (TypeError, zlib.error) as error:
@@ -144,6 +149,10 @@ class FeedbackStore:
             raise ValueError("invalid probabilities") from error
         if len(probabilities) != len(CLASS_NAMES):
             raise ValueError("invalid probabilities")
+        if not all(np.isfinite(value) and 0.0 <= value <= 1.0 for value in probabilities):
+            raise ValueError("invalid probabilities")
+        cls._validate_label(row["base_label"], "base_label")
+        cls._validate_label(row["corrected_label"], "corrected_label")
         return FeedbackRecord(
             waveform_hash=row["waveform_hash"],
             waveform=waveform,
@@ -198,12 +207,21 @@ class FeedbackStore:
                     updated_at=excluded.updated_at,
                     trained_generation=NULL
                 """,
-                (waveform_hash, blob, len(values), source_name, piece_index, event_time,
+                (waveform_hash, blob, len(values), Path(source_name).name,
+                 piece_index, event_time,
                  base_model_hash, base_label, float(base_confidence),
                  json.dumps(probability_values), corrected_label, now, now),
             )
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) VALUES('dirty', '1')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_status', 'pending')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_reason', '等待应用退出后优化')"
             )
             row = connection.execute(
                 "SELECT * FROM feedback_records WHERE waveform_hash=?", (waveform_hash,)
@@ -251,6 +269,14 @@ class FeedbackStore:
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) VALUES('dirty', '1')"
             )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_status', 'pending')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_reason', '等待应用退出后优化')"
+            )
         return True
 
     def reenable_feedback(
@@ -270,6 +296,14 @@ class FeedbackStore:
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) VALUES('dirty', '1')"
             )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_status', 'pending')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('last_training_reason', '等待应用退出后优化')"
+            )
             row = connection.execute(
                 "SELECT * FROM feedback_records WHERE waveform_hash=?", (waveform_hash,)
             ).fetchone()
@@ -282,8 +316,23 @@ class FeedbackStore:
             ).fetchone()
         return None if row is None else row["value"]
 
+    def set_state(self, key: str, value: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) VALUES(?, ?)",
+                (str(key), str(value)),
+            )
+
     def is_dirty(self) -> bool:
-        return self.get_state("dirty") == "1"
+        if self.get_state("dirty") == "1":
+            return True
+        if self.get_state("training_revision") == CORRECTION_TRAINING_REVISION:
+            return False
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM feedback_records WHERE enabled=1 LIMIT 1"
+            ).fetchone()
+        return row is not None
 
     def mark_clean(self, generation: int) -> None:
         with self.connect() as connection:
@@ -298,6 +347,24 @@ class FeedbackStore:
             )
             connection.execute(
                 "INSERT OR REPLACE INTO app_state(key, value) VALUES('dirty', '0')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('training_revision', ?)",
+                (CORRECTION_TRAINING_REVISION,),
+            )
+
+    def mark_reviewed(self) -> None:
+        """Clear the dirty flag without claiming records entered an adapter."""
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) VALUES('dirty', '0')"
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO app_state(key, value) "
+                "VALUES('training_revision', ?)",
+                (CORRECTION_TRAINING_REVISION,),
             )
 
     def export_csv(self, output_path: str | Path) -> None:

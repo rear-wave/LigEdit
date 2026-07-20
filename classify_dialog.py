@@ -181,9 +181,19 @@ class WaveformClassifyDialog(QDialog):
             info = get_model_info()
             if info:
                 classes = info.get("class_names", [])
+                records = info.get("feedback_records", 0)
+                generation = info.get("correction_generation")
+                if generation is None:
+                    correction_text = f"人工纠错: {records} 条 | 泛化纠错模型: 未启用"
+                else:
+                    state = "已启用" if info.get("correction_ready") else "仅精确纠错"
+                    correction_text = (
+                        f"人工纠错: {records} 条 | "
+                        f"纠错模型: 第 {generation} 代（{state}）"
+                    )
                 self.model_info_label.setText(
                     f"模型类别: {', '.join(classes)} | "
-                    f"总类别数: {len(classes)}"
+                    f"总类别数: {len(classes)}\n{correction_text}"
                 )
             else:
                 self.model_info_label.setText("(未检测到模型)")

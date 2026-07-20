@@ -109,6 +109,44 @@ def test_candidate_disables_generalization_when_precision_gate_fails():
     assert candidate.validation_coverage == 0
 
 
+def test_large_candidate_uses_bounded_validation_and_generalizes():
+    rows = [
+        CorrectionRow(_unit(1, (index % 11 - 5) / 100), "NCG", "IC")
+        for index in range(300)
+    ]
+    candidate = build_candidate(rows, "base-a", generation=2)
+    assert candidate.threshold is not None
+    assert candidate.validation_precision == 1.0
+    assert 0 < candidate.validation_coverage <= 256
+    decision = resolve_correction(
+        "NCG", _unit(1, 0.003), None, False, candidate
+    )
+    assert (decision.label, decision.source) == ("IC", "adapter")
+
+
+def test_small_repeated_clusters_enable_local_generalization():
+    rows = [
+        CorrectionRow(_unit(1, offset), "IC", "NNBE")
+        for offset in (0.00, 0.01, -0.01)
+    ] + [
+        CorrectionRow(_unit(offset, 1), "IC", "PCG")
+        for offset in (0.00, 0.01)
+    ] + [
+        CorrectionRow(_unit(-1, 0), "IC", "NCG")
+    ]
+    candidate = build_candidate(rows, "base-a", generation=2)
+    assert candidate.threshold is not None
+    assert candidate.validation_precision == 1.0
+    assert candidate.validation_coverage > 0
+
+    nnbe = resolve_correction("IC", _unit(1, 0.005), None, False, candidate)
+    pcg = resolve_correction("IC", _unit(0.005, 1), None, False, candidate)
+    singleton = resolve_correction("IC", _unit(-1, 0.005), None, False, candidate)
+    assert (nnbe.label, nnbe.source) == ("NNBE", "adapter")
+    assert (pcg.label, pcg.source) == ("PCG", "adapter")
+    assert (singleton.label, singleton.source) == ("IC", "base")
+
+
 def test_generalized_candidate_must_not_cover_fewer_correct_rows_than_active():
     from correction_model import is_candidate_acceptable
 

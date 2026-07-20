@@ -28,10 +28,19 @@ from lig_parser import (
 from lig_editor import (
     SaveLigFile, MergeLigFiles,
 )
+from correction_model import load_active_index
+from feedback_dialog import (
+    FeedbackManagerDialog, choose_correct_label, format_classification_text,
+    format_training_status,
+)
+from feedback_store import FeedbackStore, default_feedback_dir, waveform_digest
 
 # 波形分类模块 (ONNX Runtime)
 try:
-    from classify_module import classify_batch_raw, classify_single, is_model_loaded, load_model
+    from classify_module import (
+        apply_correction, classify_batch_detailed,
+        get_base_model_hash, is_model_loaded, load_model,
+    )
     _HAS_CLASSIFY = True
 except ImportError:
     _HAS_CLASSIFY = False
@@ -60,14 +69,38 @@ class MainWindow(QMainWindow):
         self.active_file = None
         self.selected_piece = None
         self.station_coords = load_station_coords()
-        self._classify_cache = {}  # (filepath, idx) -> (class_name, confidence)
+        self._classify_cache = {}  # (filepath, idx) -> PredictionResult
+        self._base_prediction_cache = {}
+        self._waveform_hash_cache = {}
         self._classify_ok = _HAS_CLASSIFY  # 模型加载成功后置 True，失败置 False，避免反复重试
+        self.feedback_store = FeedbackStore()
+        self._feedback_records = {}
+        self._correction_index = None
+        self._reload_feedback_state()
 
         # 构建界面
         self._build_menubar()
         self._build_main_area()
         self._build_statusbar()
         self._build_shortcuts()
+        training_status = self.feedback_store.get_state("last_training_status")
+        if training_status and training_status != "pending":
+            self.statusBar().showMessage(
+                format_training_status(self.feedback_store), 12000
+            )
+
+    def _reload_feedback_state(self):
+        self._feedback_records = {
+            record.waveform_hash: record
+            for record in self.feedback_store.list_records()
+        }
+        if _HAS_CLASSIFY:
+            try:
+                self._correction_index = load_active_index(
+                    default_feedback_dir(), get_base_model_hash()
+                )
+            except Exception:
+                self._correction_index = None
 
     # -------------------- 菜单栏 --------------------
     def _build_menubar(self):
@@ -118,6 +151,7 @@ class MainWindow(QMainWindow):
         data_menu.addAction("按距离分类...", self.open_distance_classify)
         data_menu.addAction("按昼夜分类...", self.open_daynight_classify)
         data_menu.addAction("波形分类...", self.open_waveform_classify)
+        data_menu.addAction("纠错记录管理...", self.open_feedback_manager)
         data_menu.addSeparator()
         data_menu.addAction("多站闪电追踪...", self.open_trace_match)
         data_menu.addAction("波形聚类分析...", self.open_cluster_analysis)
@@ -296,6 +330,17 @@ class MainWindow(QMainWindow):
     def _build_context_menu(self):
         menu = QMenu(self)
         menu.addAction("预览波形", self.ctx_preview)
+        if self.selected_piece in self._classify_cache:
+            filepath, idx = self.selected_piece
+            waveform_hash = self._waveform_hash_cache.get((filepath, idx))
+            record = self._feedback_records.get(waveform_hash)
+            menu.addSeparator()
+            menu.addAction(
+                "修改纠错..." if record and record.enabled else "纠正分类...",
+                self.ctx_correct_classification,
+            )
+            if record and record.enabled:
+                menu.addAction("取消纠错", self.ctx_cancel_correction)
         menu.addSeparator()
         menu.addAction("勾选", self.ctx_check)
         menu.addAction("取消勾选", self.ctx_uncheck)
@@ -384,10 +429,10 @@ class MainWindow(QMainWindow):
     def _do_merge(self, filepaths):
         """执行合并操作"""
         default_name = "merged.lig"
-        # 尝试用第一个文件的信息生成默认文件名
+        # 用第一个文件的第一个波形时间戳作为默认文件名
         first_fp = filepaths[0]
         if first_fp in self.file_data:
-            default_name = self._get_default_filename(first_fp).replace(".lig", "_merged.lig")
+            default_name = self._get_default_filename(first_fp)
 
         output_path, _ = QFileDialog.getSaveFileName(
             self, "合并文件保存为", default_name, "LIG文件 (*.lig)"
@@ -420,6 +465,14 @@ class MainWindow(QMainWindow):
         # 清理分类缓存
         self._classify_cache = {
             k: v for k, v in self._classify_cache.items()
+            if k[0] != filepath
+        }
+        self._base_prediction_cache = {
+            k: v for k, v in self._base_prediction_cache.items()
+            if k[0] != filepath
+        }
+        self._waveform_hash_cache = {
+            k: v for k, v in self._waveform_hash_cache.items()
             if k[0] != filepath
         }
 
@@ -496,7 +549,7 @@ class MainWindow(QMainWindow):
                 raw_pieces.append(np.zeros(8000, dtype=np.float64))
 
         try:
-            results = classify_batch_raw(raw_pieces)
+            results = classify_batch_detailed(raw_pieces)
         except Exception as e:
             self._classify_ok = False
             err_msg = f"批量分类失败: {e}"
@@ -510,9 +563,23 @@ class MainWindow(QMainWindow):
             return
 
         # 填充分类缓存
-        for i, (cls_name, conf) in enumerate(results):
+        model_hash = get_base_model_hash()
+        for i, base_prediction in enumerate(results):
             if i < len(pieces):
-                self._classify_cache[(filepath, i)] = (cls_name, conf)
+                key = (filepath, i)
+                waveform_hash = waveform_digest(raw_pieces[i])
+                record = self._feedback_records.get(waveform_hash)
+                self._base_prediction_cache[key] = base_prediction
+                self._waveform_hash_cache[key] = waveform_hash
+                self._classify_cache[key] = apply_correction(
+                    base_prediction,
+                    exact_label=(
+                        record.corrected_label if record and record.enabled else None
+                    ),
+                    suppressed=bool(record and not record.enabled),
+                    index=self._correction_index,
+                    base_model_hash=model_hash,
+                )
 
         # 更新树节点
         self._update_tree_classify(filepath)
@@ -531,14 +598,15 @@ class MainWindow(QMainWindow):
                     if idx is not None:
                         cached = self._classify_cache.get((filepath, idx))
                         if cached:
-                            cls_name, conf = cached
                             daynight = child.text(2)
                             # 如果已有分类信息则替换，避免重复追加
                             if "|" in daynight:
                                 daynight = daynight.split("|")[0].strip()
-                            dn_text = f"{daynight} | {cls_name} ({conf*100:.0f}%)"
+                            dn_text, tooltip = format_classification_text(
+                                daynight, cached, with_tooltip=True
+                            )
                             child.setText(2, dn_text)
-                            child.setToolTip(2, dn_text)
+                            child.setToolTip(2, tooltip)
                 break
 
     def _add_file_to_tree(self, filepath):
@@ -661,6 +729,90 @@ class MainWindow(QMainWindow):
             self.update_status()
             self._preview_piece(fp, idx)
 
+    def ctx_correct_classification(self):
+        if not self.selected_piece:
+            return
+        filepath, idx = self.selected_piece
+        key = (filepath, idx)
+        base = self._base_prediction_cache.get(key)
+        waveform_hash = self._waveform_hash_cache.get(key)
+        record = self._feedback_records.get(waveform_hash)
+        if base is None or waveform_hash is None:
+            QMessageBox.information(self, "提示", "该波形尚未完成模型分类")
+            return
+        label = choose_correct_label(
+            self,
+            base.label,
+            base.confidence,
+            record.corrected_label if record and record.enabled else None,
+        )
+        if label is None:
+            return
+        if label == base.label:
+            if record and record.enabled:
+                try:
+                    self.feedback_store.cancel_feedback(waveform_hash)
+                except Exception as error:
+                    QMessageBox.critical(
+                        self, "保存失败", f"无法取消纠错记录：\n{error}"
+                    )
+                    return
+            else:
+                QMessageBox.information(self, "提示", "所选类别与基础预测一致，无需纠错")
+                return
+        else:
+            time_key, piece_data = self.file_data[filepath]['pieces'][idx]
+            try:
+                waveform = np.asarray(piece_data['0'], dtype=np.uint16)
+                self.feedback_store.upsert_feedback(
+                    waveform=waveform,
+                    source_name=os.path.basename(filepath),
+                    piece_index=idx,
+                    event_time=str(time_key),
+                    base_model_hash=get_base_model_hash(),
+                    base_label=base.label,
+                    base_confidence=base.confidence,
+                    probabilities=base.probabilities,
+                    corrected_label=label,
+                )
+            except Exception as error:
+                QMessageBox.critical(self, "保存失败", f"无法保存纠错记录：\n{error}")
+                return
+        self._refresh_loaded_feedback()
+        self._update_tree_item(filepath, idx)
+        self.statusBar().showMessage("纠错记录已保存，将在退出后优化纠错模型", 5000)
+
+    def ctx_cancel_correction(self):
+        if not self.selected_piece:
+            return
+        filepath, idx = self.selected_piece
+        waveform_hash = self._waveform_hash_cache.get((filepath, idx))
+        if not waveform_hash:
+            return
+        try:
+            self.feedback_store.cancel_feedback(waveform_hash)
+        except Exception as error:
+            QMessageBox.critical(self, "取消失败", str(error))
+            return
+        self._refresh_loaded_feedback()
+        self._update_tree_item(filepath, idx)
+        self.statusBar().showMessage("已取消纠错", 3000)
+
+    def _refresh_loaded_feedback(self):
+        self._reload_feedback_state()
+        model_hash = get_base_model_hash() if _HAS_CLASSIFY else ''
+        for key, base in list(self._base_prediction_cache.items()):
+            waveform_hash = self._waveform_hash_cache.get(key)
+            record = self._feedback_records.get(waveform_hash)
+            self._classify_cache[key] = apply_correction(
+                base,
+                exact_label=record.corrected_label if record and record.enabled else None,
+                suppressed=bool(record and not record.enabled),
+                index=self._correction_index,
+                base_model_hash=model_hash,
+            )
+            self._update_tree_item(*key)
+
     # -------------------- 更新树节点 --------------------
     def _update_tree_item(self, filepath, idx):
         root = self.tree.invisibleRootItem()
@@ -680,11 +832,14 @@ class MainWindow(QMainWindow):
                     child.setText(1, display_time)
                     # 保留分类信息（如果缓存中有）
                     dn_text = daynight
+                    tooltip = daynight
                     cached = self._classify_cache.get((filepath, idx))
                     if cached:
-                        dn_text = f"{daynight} | {cached[0]} ({cached[1]*100:.0f}%)"
+                        dn_text, tooltip = format_classification_text(
+                            daynight, cached, with_tooltip=True
+                        )
                     child.setText(2, dn_text)
-                    child.setToolTip(2, dn_text)  # 截断时 hover 显示完整
+                    child.setToolTip(2, tooltip)  # 截断时 hover 显示完整
                     child.setText(3, "已删除" if idx in ds else "")
 
                     if idx in ds:
@@ -747,18 +902,38 @@ class MainWindow(QMainWindow):
 
         # 波形分类 (优先从缓存读取；缓存未命中且允许推理时实时 ONNX 推理)
         classify_info = ""
-        cached = self._classify_cache.get((filepath, idx))
+        key = (filepath, idx)
+        cached = self._classify_cache.get(key)
         if cached:
-            cls_name, conf = cached
-            classify_info = f" | 类型: {cls_name} ({conf*100:.1f}%)"
+            marker = "（人工纠正）" if cached.source == "manual_exact" else (
+                "（纠错模型）" if cached.source == "adapter" else ""
+            )
+            classify_info = (
+                f" | 类型: {cached.effective_label}{marker} "
+                f"(基础置信度 {cached.base_confidence*100:.1f}%)"
+            )
         elif self._classify_ok:
             # 缓存未命中 → 实时推理并缓存 (单条 ONNX 推理 <30ms)
             try:
                 if not is_model_loaded():
                     load_model()
-                cls_name, conf = classify_single(raw_piece)
-                self._classify_cache[(filepath, idx)] = (cls_name, conf)
-                classify_info = f" | 类型: {cls_name} ({conf*100:.1f}%)"
+                base = classify_batch_detailed([raw_piece], batch_size=1)[0]
+                waveform_hash = waveform_digest(raw_piece)
+                record = self._feedback_records.get(waveform_hash)
+                result = apply_correction(
+                    base,
+                    exact_label=record.corrected_label if record and record.enabled else None,
+                    suppressed=bool(record and not record.enabled),
+                    index=self._correction_index,
+                    base_model_hash=get_base_model_hash(),
+                )
+                self._base_prediction_cache[key] = base
+                self._waveform_hash_cache[key] = waveform_hash
+                self._classify_cache[key] = result
+                classify_info = (
+                    f" | 类型: {result.effective_label} "
+                    f"(基础置信度 {result.base_confidence*100:.1f}%)"
+                )
             except Exception as e:
                 # 不再静默吞错 — 显示一次错误后将标志置 False
                 self._classify_ok = False
@@ -1163,6 +1338,11 @@ class MainWindow(QMainWindow):
             default_dir = os.path.dirname(self.active_file)
         dlg = WaveformClassifyDialog(self, default_dir=default_dir)
         dlg.exec_()
+
+    def open_feedback_manager(self):
+        dialog = FeedbackManagerDialog(self.feedback_store, self)
+        dialog.feedback_changed.connect(self._refresh_loaded_feedback)
+        dialog.exec_()
 
     # -------------------- 自动加载命令行文件 --------------------
     def auto_load_files(self):
