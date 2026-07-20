@@ -126,6 +126,60 @@ def test_piece_summary_exposes_main_and_correction_results(tmp_path, monkeypatch
     }
 
 
+def test_manually_corrected_pieces_import_by_corrected_label(
+    tmp_path, monkeypatch
+):
+    config = _config(tmp_path)
+    source = config.train_data_dir / "sample.lig"
+    source.touch()
+    service = LigEditService(config)
+    document = _document(source)
+    monkeypatch.setattr(service, "_load_document", lambda *_args: document)
+    for index, label in ((0, "IC"), (1, "PCG")):
+        waveform = document.pieces[index][1]["0"]
+        service.feedback_store.upsert_feedback(
+            waveform,
+            source.name,
+            index,
+            document.pieces[index][0],
+            "base-a",
+            "NNBE",
+            0.8,
+            (0.03, 0.05, 0.8, 0.07, 0.05),
+            label,
+        )
+
+    result = service.import_corrected_pieces(
+        "train", "sample.lig", [0, 1]
+    )
+
+    assert result["imported_piece_count"] == 2
+    assert result["skipped_indices"] == []
+    assert {item["label"] for item in result["files"]} == {"IC", "PCG"}
+    eligibility = {
+        item["label"]: item["main_training_eligible"]
+        for item in result["files"]
+    }
+    assert eligibility == {"IC": True, "PCG": False}
+    for item in result["files"]:
+        output = config.correction_data_dir / item["path"]
+        assert output.is_file()
+        assert int.from_bytes(output.read_bytes()[4:8], "little", signed=True) == 1
+
+
+def test_correction_import_skips_unreviewed_piece(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    source = config.train_data_dir / "sample.lig"
+    source.touch()
+    service = LigEditService(config)
+    monkeypatch.setattr(service, "_load_document", lambda *_args: _document(source))
+
+    result = service.import_corrected_pieces("train", "sample.lig", [0])
+
+    assert result["files"] == []
+    assert result["skipped_indices"] == [0]
+
+
 def test_export_keeps_selected_pieces_under_external_export_dir(
     tmp_path, monkeypatch
 ):
@@ -163,5 +217,6 @@ def test_fastapi_factory_registers_api_and_static_routes(tmp_path):
     assert "/api/health" in paths
     assert "/api/feedback" in paths
     assert "/api/training" in paths
+    assert "/api/correction-imports" in paths
     assert "/api/files/{dataset}/{file_path:path}/piece/{piece_index}" in paths
     assert "/api/uploads" in paths

@@ -16,21 +16,19 @@
       <span id="serverStatus" class="status-pill">连接中</span>
       <span id="mainTrainingStatus" class="status-pill muted">主模型：等待状态</span>
       <span id="trainingStatus" class="status-pill muted">纠错模型：等待状态</span>
-      <button id="trainButton" class="button primary">训练纠错模型</button>
     </div>
   </header>
 
-  <main class="workspace">
+  <main id="workspace" class="workspace">
     <aside class="panel files-panel">
-      <div class="panel-title"><span>数据文件</span><span id="fileCount">0</span></div>
+      <div class="panel-title files-title">
+        <span class="files-title-copy">数据文件 <small id="fileCount">0</small></span>
+        <button id="collapseFilesButton" class="collapse-button" title="收起数据文件栏" aria-label="收起数据文件栏">‹</button>
+      </div>
       <div id="datasetTabs" class="tabs"></div>
       <label class="search-box">
         <span>⌕</span><input id="fileSearch" placeholder="搜索文件名或类别目录">
       </label>
-      <div id="uploadRow" class="upload-row hidden">
-        <input id="uploadInput" type="file" accept=".lig" hidden>
-        <button id="uploadButton" class="button secondary full">上传到纠错集</button>
-      </div>
       <div id="fileList" class="file-list empty-state">正在读取…</div>
       <button id="loadMoreButton" class="button ghost full hidden">加载更多</button>
     </aside>
@@ -44,7 +42,15 @@
         <button id="selectAllButton" class="button ghost">全选</button>
         <button id="clearSelectionButton" class="button ghost">清除</button>
       </div>
-      <div id="pieceList" class="piece-list empty-state">请选择一个 .lig 文件</div>
+      <div class="import-tools">
+        <input id="uploadInput" type="file" accept=".lig" multiple hidden>
+        <button id="importFileButton" class="button ghost">导入 .lig</button>
+        <button id="importCorrectedButton" class="button secondary">加入纠错数据集</button>
+      </div>
+      <div id="pieceDropZone" class="piece-drop-zone">
+        <div id="pieceList" class="piece-list empty-state">请选择一个 .lig 文件</div>
+        <div id="dropOverlay" class="drop-overlay hidden">释放以导入到纠错数据集</div>
+      </div>
       <div class="export-row">
         <button id="exportCheckedButton" class="button secondary">导出勾选</button>
         <button id="exportRemainingButton" class="button secondary">导出未删除</button>

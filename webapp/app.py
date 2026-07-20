@@ -29,6 +29,12 @@ class ExportRequest(BaseModel):
     output_name: str
 
 
+class CorrectionImportRequest(BaseModel):
+    dataset: str
+    path: str
+    piece_indices: list[int]
+
+
 def create_app(config: WebConfig | None = None) -> FastAPI:
     config = config or WebConfig.from_env()
     service = LigEditService(config)
@@ -137,6 +143,14 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     @application.post("/api/training")
     def train():
         return service.start_training()
+
+    @application.post("/api/correction-imports")
+    def import_corrections(request: CorrectionImportRequest):
+        return service.import_corrected_pieces(
+            request.dataset,
+            request.path,
+            request.piece_indices,
+        )
 
     @application.post("/api/export")
     def export(request: ExportRequest):

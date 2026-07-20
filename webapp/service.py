@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path, PurePath
@@ -36,6 +37,9 @@ from webapp.scheduler import (
     next_daily_22,
     next_hour,
 )
+
+
+_DISTANCE_RE = re.compile(r"(?<!\d)(\d{1,4})[-_](\d{1,4})km", re.IGNORECASE)
 
 
 @dataclass
@@ -556,6 +560,97 @@ class LigEditService:
             )
             self._training_thread.start()
         return self.training_status()
+
+    def import_corrected_pieces(
+        self,
+        dataset: str,
+        relative_path: str,
+        piece_indices: list[int],
+    ) -> dict:
+        """Write manually corrected pieces into label-specific correction data."""
+        document = self._load_document(dataset, relative_path)
+        requested = sorted({int(index) for index in piece_indices})
+        if not requested:
+            raise ValueError("piece_indices must not be empty")
+        if requested[0] < 0 or requested[-1] >= len(document.pieces):
+            raise IndexError("piece index is out of range")
+
+        groups: dict[str, list[int]] = {}
+        skipped = []
+        waveform_hashes: dict[int, str] = {}
+        for index in requested:
+            _event_time, piece = document.pieces[index]
+            digest = waveform_digest(np.asarray(piece.get("0", [])))
+            waveform_hashes[index] = digest
+            record = self.feedback_store.get_record(digest)
+            if record is None or not record.enabled:
+                skipped.append(index)
+                continue
+            groups.setdefault(record.corrected_label, []).append(index)
+
+        imported = []
+        total = len(document.piece_offsets)
+        for label, indices in sorted(groups.items()):
+            identity = hashlib.sha256(
+                (label + "\0" + "\0".join(
+                    waveform_hashes[index] for index in indices
+                )).encode("ascii")
+            ).hexdigest()[:12]
+            output_name = _safe_output_name(
+                f"{document.path.stem}_corrected_{identity}.lig"
+            )
+            output_dir = self.config.correction_data_dir / label / "imports"
+            distance_interval = None
+            if label != "IC":
+                intervals = [
+                    (int(low), int(high))
+                    for low, high in _DISTANCE_RE.findall(
+                        document.path.as_posix()
+                    )
+                    if 0 <= int(low) < int(high) <= 3000
+                    and int(low) % 100 == 0
+                    and int(high) - int(low) == 100
+                ]
+                if intervals:
+                    distance_interval = intervals[-1]
+                    output_dir /= (
+                        f"{distance_interval[0]}-{distance_interval[1]}km"
+                    )
+                else:
+                    output_dir /= "unknown-distance"
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output_path = (output_dir / output_name).resolve()
+            output_path.relative_to(self.config.correction_data_dir.resolve())
+            temporary = output_path.with_name(f".{output_path.name}.tmp")
+            try:
+                SaveLigFile(
+                    temporary,
+                    document.raw_data,
+                    document.header_size,
+                    document.piece_offsets,
+                    sorted(set(range(total)) - set(indices)),
+                )
+                os.replace(temporary, output_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            imported.append({
+                "label": label,
+                "path": output_path.relative_to(
+                    self.config.correction_data_dir
+                ).as_posix(),
+                "piece_count": len(indices),
+                "size": output_path.stat().st_size,
+                "main_training_eligible": (
+                    label == "IC" or distance_interval is not None
+                ),
+            })
+        return {
+            "files": imported,
+            "imported_piece_count": sum(
+                item["piece_count"] for item in imported
+            ),
+            "skipped_indices": skipped,
+        }
 
     def export_pieces(
         self,

@@ -102,6 +102,8 @@ def _link_labelled_root(source_root: Path, view: Path, group: str) -> int:
             continue
         for source in label_root.rglob("*.lig"):
             relative = source.relative_to(label_root)
+            if label != "IC" and not _DISTANCE_RE.search(relative.as_posix()):
+                continue
             target = view / label / group / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             try:

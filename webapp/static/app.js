@@ -14,6 +14,8 @@ const state = {
   zoomY: 1,
   plot: null,
   searchTimer: null,
+  filesCollapsed: false,
+  dragDepth: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +58,7 @@ async function initialize() {
     state.config = await api("/api/config");
     renderDatasetTabs();
     renderLabelButtons();
+    setFilesCollapsed(false);
     await Promise.all([loadFiles(false), refreshHealth()]);
     setInterval(refreshHealth, 4000);
   } catch (error) {
@@ -75,9 +78,17 @@ function bindEvents() {
   });
   $("pieceSearch").addEventListener("input", renderPieces);
   $("loadMoreButton").addEventListener("click", () => loadFiles(true));
-  $("trainButton").addEventListener("click", startTraining);
-  $("uploadButton").addEventListener("click", () => $("uploadInput").click());
-  $("uploadInput").addEventListener("change", uploadFile);
+  $("collapseFilesButton").addEventListener("click", () => {
+    setFilesCollapsed(!state.filesCollapsed);
+  });
+  $("importFileButton").addEventListener("click", () => $("uploadInput").click());
+  $("uploadInput").addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    uploadFiles(files);
+  });
+  $("importCorrectedButton").addEventListener("click", importCorrectedPieces);
+  bindFileDrop();
   $("selectAllButton").addEventListener("click", () => {
     state.pieces.forEach((piece) => state.checked.add(piece.index));
     renderPieces();
@@ -99,6 +110,46 @@ function bindEvents() {
   }, { passive: false });
   canvas.addEventListener("dblclick", () => { state.zoomY = 1; drawPlot(); });
   new ResizeObserver(drawPlot).observe($("canvasWrap"));
+  window.addEventListener("resize", () => {
+    if (window.innerWidth <= 700 && state.filesCollapsed) {
+      setFilesCollapsed(false);
+    }
+  });
+}
+
+function setFilesCollapsed(collapsed) {
+  state.filesCollapsed = Boolean(collapsed && window.innerWidth > 700);
+  $("workspace").classList.toggle("files-collapsed", state.filesCollapsed);
+  const button = $("collapseFilesButton");
+  button.title = state.filesCollapsed ? "展开数据文件栏" : "收起数据文件栏";
+  button.setAttribute("aria-label", button.title);
+}
+
+function bindFileDrop() {
+  const zone = $("pieceDropZone");
+  const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+  zone.addEventListener("dragenter", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    state.dragDepth += 1;
+    $("dropOverlay").classList.remove("hidden");
+  });
+  zone.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  zone.addEventListener("dragleave", (event) => {
+    if (!hasFiles(event)) return;
+    state.dragDepth = Math.max(0, state.dragDepth - 1);
+    if (!state.dragDepth) $("dropOverlay").classList.add("hidden");
+  });
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    state.dragDepth = 0;
+    $("dropOverlay").classList.add("hidden");
+    uploadFiles([...(event.dataTransfer?.files || [])]);
+  });
 }
 
 function renderDatasetTabs() {
@@ -116,14 +167,11 @@ function renderDatasetTabs() {
       state.checked.clear();
       state.deleted.clear();
       renderDatasetTabs();
-      $("uploadRow").classList.toggle("hidden", !dataset.writable);
       clearDetail();
       loadFiles(false);
     });
     container.append(button);
   });
-  const writable = state.config.datasets.find((item) => item.id === state.dataset)?.writable;
-  $("uploadRow").classList.toggle("hidden", !writable);
 }
 
 async function loadFiles(append) {
@@ -180,6 +228,7 @@ async function openFile(path) {
     state.pieces = result.pieces;
     $("pieceCount").textContent = result.piece_count;
     renderPieces();
+    setFilesCollapsed(true);
     if (state.pieces.length) selectPiece(state.pieces[0].index);
   } catch (error) {
     setBusy(error.message);
@@ -364,16 +413,6 @@ function menuButton(label, callback) {
   return button;
 }
 
-async function startTraining() {
-  try {
-    $("trainButton").disabled = true;
-    const result = await api("/api/training", { method: "POST" });
-    updateTrainingStatus(result);
-    toast("纠错模型训练已在服务器后台启动");
-  } catch (error) { toast(error.message, true); }
-  finally { $("trainButton").disabled = false; }
-}
-
 async function refreshHealth() {
   try {
     const result = await api("/api/health");
@@ -394,8 +433,6 @@ function updateTrainingStatus(training) {
   const mainLabels = { activated: "已激活", preparing: "准备数据", training: "训练中", exporting: "导出中", failed: "失败", waiting: "等待 22:00" };
   $("mainTrainingStatus").textContent = `主模型：${mainLabels[main.status] || main.status || "等待 22:00"}`;
   $("mainTrainingStatus").title = `${main.reason || "每天 22:00 自动训练"}${training.automation?.next_main_training ? `；下次 ${new Date(training.automation.next_main_training).toLocaleString()}` : ""}`;
-  $("trainButton").disabled = correction.running || !correction.dirty;
-  $("trainButton").title = correction.reason || "";
 }
 
 async function exportPieces(mode) {
@@ -417,21 +454,67 @@ async function exportPieces(mode) {
   } catch (error) { toast(error.message, true); }
 }
 
-async function uploadFile(event) {
-  const file = event.target.files[0];
-  event.target.value = "";
-  if (!file) return;
-  if (!file.name.toLowerCase().endsWith(".lig")) return toast("只能上传 .lig 文件", true);
+async function importCorrectedPieces() {
+  if (!state.currentFile) return toast("请先选择包含人工纠错的文件", true);
+  const indices = state.checked.size
+    ? [...state.checked]
+    : (state.currentPiece ? [state.currentPiece.index] : []);
+  if (!indices.length) return toast("请勾选或打开已人工纠错的片段", true);
   try {
-    $("uploadButton").disabled = true;
-    $("uploadButton").textContent = `上传中 ${formatBytes(file.size)}`;
-    const result = await api(`/api/uploads?filename=${encodeURIComponent(file.name)}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+    $("importCorrectedButton").disabled = true;
+    const result = await api("/api/correction-imports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dataset: state.dataset,
+        path: state.currentFile,
+        piece_indices: indices,
+      }),
     });
-    toast(`已保存到纠错集：${result.path}`);
-    await loadFiles(false);
+    if (!result.imported_piece_count) {
+      return toast("所选片段尚未进行人工纠错，未导入", true);
+    }
+    const labels = result.files.map((item) => `${item.label} ${item.piece_count} 条`).join("，");
+    const skipped = result.skipped_indices.length ? `；跳过 ${result.skipped_indices.length} 条未纠错片段` : "";
+    const unknownDistance = result.files.filter((item) => !item.main_training_eligible).length;
+    const distanceNote = unknownDistance ? `；${unknownDistance} 个非 IC 文件缺少距离标签，不进入主模型训练` : "";
+    toast(`已加入纠错数据集：${labels}${skipped}${distanceNote}`);
+    if (state.dataset === "correction") await loadFiles(false);
   } catch (error) { toast(error.message, true); }
-  finally { $("uploadButton").disabled = false; $("uploadButton").textContent = "上传到纠错集"; }
+  finally { $("importCorrectedButton").disabled = false; }
+}
+
+async function uploadFiles(files) {
+  const ligFiles = files.filter((file) => file.name.toLowerCase().endsWith(".lig"));
+  if (!ligFiles.length) return toast("请拖入 .lig 文件", true);
+  if (ligFiles.length !== files.length) toast("已忽略非 .lig 文件");
+  const imported = [];
+  try {
+    $("importFileButton").disabled = true;
+    for (let index = 0; index < ligFiles.length; index += 1) {
+      const file = ligFiles[index];
+      $("importFileButton").textContent = `导入 ${index + 1}/${ligFiles.length}`;
+      const result = await api(`/api/uploads?filename=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      imported.push(result);
+    }
+    toast(`已导入 ${imported.length} 个 .lig 文件到纠错数据集`);
+    state.dataset = "correction";
+    state.currentFile = null;
+    state.fileQuery = "";
+    $("fileSearch").value = "";
+    renderDatasetTabs();
+    await loadFiles(false);
+    if (imported.length) await openFile(imported[imported.length - 1].path);
+  } catch (error) {
+    toast(`已完成 ${imported.length} 个；${error.message}`, true);
+  } finally {
+    $("importFileButton").disabled = false;
+    $("importFileButton").textContent = "导入 .lig";
+  }
 }
 
 function drawPlot() {
