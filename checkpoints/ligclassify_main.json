@@ -1,0 +1,21 @@
+{
+  "class_names": [
+    "IC",
+    "NCG",
+    "NNBE",
+    "PCG",
+    "PNBE"
+  ],
+  "feature_dim": 256,
+  "onnx_sha256": "cdecb9fee2c10d77fba299240c61524f7087d23620fa6a86b0e9717236bf6553",
+  "preprocess_config": {
+    "cutoff_hz": 120000.0,
+    "global_length": 2000,
+    "local_length": 8000,
+    "sample_rate_hz": 5000000.0,
+    "use_filter": true
+  },
+  "preprocess_schema": "five_class_dual_view_v1",
+  "schema": "ligedit_main_model_v2",
+  "source_checkpoint_sha256": "6f45886b74f984ea8e56fae2972927026d4291652e81638eea0dbfeff154e3d6"
+}

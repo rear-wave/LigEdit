@@ -22,6 +22,7 @@ python lig_editor.py sample.lig
 - `pipeline.py`、`pipeline_dialog.py`：批处理流程。
 - `analytics/`：轨迹、聚类和分析模块。
 - `classify_module.py`：主模型 ONNX 分类接口。
+- `checkpoints/ligclassify_main.onnx`：从 LigWeb 训练目录复制的当前主模型。
 - `tests/`：LIG 解析、保存/合并和主模型分类测试。
 
 ## 验证

@@ -35,8 +35,8 @@ pyinstaller --onefile --windowed --name LigEdit --clean ^
     --hidden-import=classify_module --hidden-import=classify_dialog ^
     --collect-binaries onnxruntime ^
     --add-data "LigHead.lig;." --add-data "Limitbyt;." --add-data "站点经纬度.txt;." ^
-    --add-data "checkpoints/ligclassify_legacy.onnx;checkpoints" ^
-    --add-data "checkpoints/ligclassify_legacy.json;checkpoints" ^
+    --add-data "checkpoints/ligclassify_main.onnx;checkpoints" ^
+    --add-data "checkpoints/ligclassify_main.json;checkpoints" ^
     --exclude-module=matplotlib --exclude-module=tkinter ^
     --exclude-module=torch --exclude-module=torchvision --exclude-module=torchaudio ^
     --exclude-module=tensorflow --exclude-module=h5py ^

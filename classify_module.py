@@ -248,8 +248,8 @@ def _configured_model_paths(checkpoint_path=None):
             metadata = os.path.splitext(configured)[0] + ".json"
         return os.path.abspath(configured), os.path.abspath(metadata)
     return (
-        _get_resource_path("checkpoints/ligclassify_legacy.onnx"),
-        _get_resource_path("checkpoints/ligclassify_legacy.json"),
+        _get_resource_path("checkpoints/ligclassify_main.onnx"),
+        _get_resource_path("checkpoints/ligclassify_main.json"),
     )
 
 
@@ -677,7 +677,7 @@ def get_model_info(checkpoint_path=None):
     try:
         import onnx
         if checkpoint_path is None:
-            checkpoint_path = _get_resource_path("checkpoints/ligclassify_legacy.onnx")
+            checkpoint_path = _get_resource_path("checkpoints/ligclassify_main.onnx")
         if os.path.exists(checkpoint_path):
             return {
                 "class_names": _DEFAULT_CLASS_NAMES,

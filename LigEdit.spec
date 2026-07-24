@@ -9,7 +9,7 @@ a = Analysis(
     ['lig_editor.py'],
     pathex=[],
     binaries=binaries,
-    datas=[('LigHead.lig', '.'), ('Limitbyt', '.'), ('站点经纬度.txt', '.'), ('checkpoints/ligclassify_legacy.onnx', 'checkpoints'), ('checkpoints/ligclassify_legacy.json', 'checkpoints')],
+    datas=[('LigHead.lig', '.'), ('Limitbyt', '.'), ('站点经纬度.txt', '.'), ('checkpoints/ligclassify_main.onnx', 'checkpoints'), ('checkpoints/ligclassify_main.json', 'checkpoints')],
     hiddenimports=['PyQt5', 'PyQt5.QtCore', 'PyQt5.QtGui', 'PyQt5.QtWidgets', 'PyQt5.sip', 'pyqtgraph', 'numpy', 'scipy', 'scipy.signal', 'scipy.stats', 'scipy.ndimage', 'pandas', 'pandas._libs', 'sklearn', 'sklearn.cluster', 'sklearn.mixture', 'sklearn.manifold', 'sklearn.preprocessing', 'sklearn.decomposition', 'sklearn.neighbors', 'sklearn.metrics', 'lig_parser', 'pipeline', 'pipeline_dialog', 'waveform_widget', 'main_window', 'analytics', 'analytics.trace_core', 'analytics.trace_dialog', 'analytics.cluster_core', 'analytics.cluster_dialog', 'analytics.analyse_core', 'analytics.analyse_dialog', 'classify_module', 'classify_dialog'],
     hookspath=[],
     hooksconfig={},
