@@ -2,30 +2,27 @@
 
 ## Project Structure & Module Organization
 
-LigEdit is a Python 3.11 LAN web application for `.lig` lightning waveforms. `webapp/app.py` defines the FastAPI routes, `webapp/service.py` owns file access and classification workflows, and `webapp/static/` contains the browser UI. Keep binary parsing and signal utilities in `lig_parser.py`, ONNX inference in `classify_module.py`, and feedback persistence/training in `feedback_store.py`, `correction_model.py`, and `feedback_training.py`. The older PyQt entry points remain available for compatibility, but new user-facing work should target the Web application. Tests live in `tests/`; model assets live in `checkpoints/`.
+LigEdit is the Python 3.11 PyQt5 desktop application for viewing and processing `.lig` lightning-waveform files. `lig_editor.py` is the entry point; `main_window.py` and `waveform_widget.py` implement the desktop interface. Keep binary parsing, signal processing, station matching, and shared time utilities in `lig_parser.py`. Batch workflows belong in `pipeline.py`, with Qt wrappers in `pipeline_dialog.py`. The `analytics/` package separates core analysis from dialogs. Desktop ONNX compatibility remains in `classify_module.py`.
 
-## Data & Configuration
-
-Large datasets are host data, never repository content. Defaults are `Desktop\train_data` (read-only training data) and `Desktop\correct_data` (writable corrections). The latter stores runtime state in `.ligedit/` and exports in `exports/`. Override locations with the `LIGEDIT_*` variables documented in `.env.example`. API file access must remain confined to these configured roots.
+The LAN web application, Docker deployment, automatic IC synchronization, and scheduled model training are maintained independently in `C:\Users\Administrator\Desktop\LigWeb`. Do not add new Web code to this repository.
 
 ## Build, Test, and Development Commands
 
 ```powershell
-pip install -r requirements-web.txt
-run_web.bat                         # local server on 0.0.0.0:8088
-run_web_docker.bat                  # build and run the recommended container
-python -m compileall -q webapp lig_parser.py classify_module.py
+conda activate lightning
+python lig_editor.py
+python lig_editor.py sample.lig
+python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py
 python -m pytest -q
+build.bat
 ```
-
-Use one Uvicorn worker because the ONNX session and correction trainer are process-local. Do not restore PyInstaller as the primary deployment path.
 
 ## Coding Style & Testing
 
-Use four-space indentation, PEP 8 spacing, `snake_case` for functions and variables, `PascalCase` for classes, and `UPPER_SNAKE_CASE` for constants. Keep HTTP handlers thin and place synchronous business logic in `LigEditService`. Frontend code uses dependency-free HTML, CSS, and JavaScript so LAN clients require only a browser.
+Use four-space indentation and PEP 8 spacing. Use `snake_case` for functions and variables, `PascalCase` for Qt widgets and workers, and `UPPER_SNAKE_CASE` for constants. Keep computation outside dialogs and preserve established public names where compatibility requires them.
 
-Add `pytest` coverage for API service behavior, path confinement, binary portability, feedback persistence, and malformed input. Run tests plus a Docker health check with a representative `.lig` file before merging.
+Add `pytest` coverage under `tests/` using `test_<module>.py` and `test_<behavior>()`. For GUI changes, exercise representative `.lig` files manually and verify malformed or empty input.
 
-## Commit & Pull Request Guidelines
+## Commits & Pull Requests
 
-Use concise Conventional Commit subjects such as `feat: add LAN waveform API` or `fix: use fixed-width LIG fields`. Pull requests must describe user-visible behavior, external-data impacts, validation commands, and screenshots for frontend changes. Never commit datasets, SQLite feedback files, generated exports, build output, logs, secrets, or local IDE settings.
+Use concise Conventional Commit subjects such as `fix: preserve waveform scale`. Keep commits focused. Pull requests should describe visible behavior, affected modules, validation, and screenshots for GUI changes. Never commit datasets, runtime databases, generated models, build output, logs, secrets, or local IDE settings.

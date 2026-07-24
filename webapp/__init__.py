@@ -1,1 +1,0 @@
-"""Browser-based LigEdit application."""
