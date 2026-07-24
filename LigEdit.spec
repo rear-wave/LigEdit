@@ -14,7 +14,11 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=['runtime_hook_onnx.py'],
-    excludes=['matplotlib', 'tkinter', 'torch', 'IPython', 'PIL', 'pytest', 'setuptools'],
+    excludes=[
+        'matplotlib', 'tkinter', 'torch', 'torchvision', 'torchaudio',
+        'tensorflow', 'h5py', 'numba', 'llvmlite', 'OpenGL',
+        'pyqtgraph.opengl', 'IPython', 'PIL', 'pytest', 'setuptools',
+    ],
     noarchive=False,
     optimize=0,
 )

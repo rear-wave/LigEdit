@@ -38,7 +38,11 @@ pyinstaller --onefile --windowed --name LigEdit --clean ^
     --add-data "checkpoints/ligclassify_legacy.onnx;checkpoints" ^
     --add-data "checkpoints/ligclassify_legacy.json;checkpoints" ^
     --exclude-module=matplotlib --exclude-module=tkinter ^
-    --exclude-module=torch --exclude-module=IPython --exclude-module=PIL ^
+    --exclude-module=torch --exclude-module=torchvision --exclude-module=torchaudio ^
+    --exclude-module=tensorflow --exclude-module=h5py ^
+    --exclude-module=numba --exclude-module=llvmlite ^
+    --exclude-module=OpenGL --exclude-module=pyqtgraph.opengl ^
+    --exclude-module=IPython --exclude-module=PIL ^
     --exclude-module=pytest --exclude-module=setuptools ^
     lig_editor.py
 
