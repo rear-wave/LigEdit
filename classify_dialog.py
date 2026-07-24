@@ -168,7 +168,7 @@ class WaveformClassifyDialog(QDialog):
     def _browse_model(self):
         fp, _ = QFileDialog.getOpenFileName(
             self, "选择模型检查点", "",
-            "PyTorch模型 (*.pt *.pth);;所有文件 (*.*)"
+            "ONNX模型 (*.onnx);;所有文件 (*.*)"
         )
         if fp:
             self.edit_model_path.setText(fp)

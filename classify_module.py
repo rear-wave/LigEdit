@@ -23,122 +23,6 @@ import numpy as np
 logger = logging.getLogger(__name__)
 _dll_directory_handles = []
 
-# ============================================================================
-#                          预处理函数 (从 ligClassify 迁移)
-# ============================================================================
-
-def butterworth_filter(piece, fc=120000, fs=5000000, order=2):
-    """Butterworth 低通滤波 (sos 形式，数值稳定)"""
-    try:
-        from scipy.signal import butter, sosfiltfilt
-        sos = butter(order, fc / (fs / 2), btype='low', output='sos')
-        return sosfiltfilt(sos, piece).astype(np.float32)
-    except ImportError:
-        return piece.astype(np.float32)
-
-
-def cut_around_peak(piece, before=2000, after=6000, target_length=8000):
-    """以最大值为中心裁剪波形"""
-    index_max = int(np.argmax(piece))
-    begin = index_max - before
-    end = index_max + after
-    if begin < 0:
-        begin = 0
-        end = target_length
-    elif end > len(piece):
-        end = len(piece)
-        begin = end - target_length
-    cut = piece[begin:end]
-    if len(cut) < target_length:
-        cut = np.pad(cut, (0, target_length - len(cut)), 'constant')
-    elif len(cut) > target_length:
-        cut = cut[:target_length]
-    return cut
-
-
-def normalize_minmax(piece):
-    """MinMax 归一化: (x - mean) / (max - min)"""
-    pmin, pmax = piece.min(), piece.max()
-    if pmax - pmin < 1e-8:
-        return (piece - piece.mean()).astype(np.float32)
-    return ((piece - piece.mean()) / (pmax - pmin)).astype(np.float32)
-
-
-def preprocess_waveform(piece, use_filter=True, cut_peak=True,
-                        target_length=8000, normalize_mode='minmax'):
-    """完整预处理流水线: 滤波 → 峰值裁剪 → 归一化"""
-    piece = piece.astype(np.float32)
-    if use_filter:
-        piece = butterworth_filter(piece)
-    if cut_peak:
-        piece = cut_around_peak(piece, target_length=target_length)
-    if normalize_mode == 'minmax':
-        piece = normalize_minmax(piece)
-    elif normalize_mode == 'zscore':
-        std = piece.std()
-        if std > 1e-8:
-            piece = ((piece - piece.mean()) / std).astype(np.float32)
-    return piece
-
-
-# ============================================================================
-#                          Batch 预处理 (批量加速)
-# ============================================================================
-
-def butterworth_filter_batch(pieces, fc=120000, fs=5000000, order=2):
-    try:
-        from scipy.signal import butter, sosfiltfilt
-        sos = butter(order, fc / (fs / 2), btype='low', output='sos')
-        return sosfiltfilt(sos, pieces, axis=-1).astype(np.float32)
-    except ImportError:
-        return pieces.astype(np.float32)
-
-
-def cut_around_peak_batch(pieces, before=2000, after=6000, target_length=8000):
-    N, T = pieces.shape
-    peak_indices = np.argmax(pieces, axis=1).astype(np.int64)
-    begins = peak_indices - before
-    ends = peak_indices + after
-    clamp_begin = (begins < 0)
-    begins[clamp_begin] = 0
-    ends[clamp_begin] = target_length
-    clamp_end = (ends > T)
-    ends[clamp_end] = T
-    begins[clamp_end] = ends[clamp_end] - target_length
-    result = np.empty((N, target_length), dtype=np.float32)
-    for i in range(N):
-        seg = pieces[i, begins[i]:ends[i]]
-        L = len(seg)
-        if L < target_length:
-            result[i, :L] = seg
-            result[i, L:] = 0.0
-        else:
-            result[i] = seg[:target_length]
-    return result
-
-
-def normalize_minmax_batch(pieces):
-    pmin = pieces.min(axis=1, keepdims=True)
-    pmax = pieces.max(axis=1, keepdims=True)
-    pmean = pieces.mean(axis=1, keepdims=True)
-    denom = pmax - pmin
-    denom[denom < 1e-8] = 1.0
-    return ((pieces - pmean) / denom).astype(np.float32)
-
-
-def preprocess_batch(pieces, use_filter=True, cut_peak=True,
-                     target_length=8000, normalize_mode='minmax'):
-    if pieces.ndim == 1:
-        pieces = pieces.reshape(1, -1)
-    if use_filter:
-        pieces = butterworth_filter_batch(pieces)
-    if cut_peak:
-        pieces = cut_around_peak_batch(pieces, target_length=target_length)
-    if normalize_mode == 'minmax':
-        pieces = normalize_minmax_batch(pieces)
-    return pieces
-
-
 def _robust_normalize_batch(values):
     centered = values - np.median(values, axis=1, keepdims=True)
     scale = np.quantile(np.abs(centered), 0.95, axis=1, keepdims=True)
@@ -203,10 +87,8 @@ def preprocess_dual_view_batch(pieces, local_length=8000, global_length=2000,
 
 _session = None
 _class_names = None
-_model_hash = None
 _model_signature = None
 _model_path = None
-_model_schema = None
 _model_metadata = None
 _model_lock = RLock()
 
@@ -263,13 +145,13 @@ def load_model(checkpoint_path=None, force=False):
     懒加载分类模型 (ONNX Runtime 单例)。
 
     Args:
-        checkpoint_path: ONNX 模型文件路径，默认使用五分类特征模型
+        checkpoint_path: ONNX 模型文件路径，默认使用内置五分类主模型
 
     Returns:
         (session, class_names, 'cpu')
     """
-    global _session, _class_names, _model_hash
-    global _model_signature, _model_path, _model_schema, _model_metadata
+    global _session, _class_names
+    global _model_signature, _model_path, _model_metadata
 
     try:
         # PyInstaller 打包后，.pyd 加载时需要能找到同级目录下的 DLL
@@ -297,36 +179,27 @@ def load_model(checkpoint_path=None, force=False):
             metadata = json.load(handle)
         model_hash = _sha256_file(checkpoint_path)
         schema = metadata.get('schema')
-        supported = {
-            'ligedit_base_model_v1': 'legacy_minmax_8000_v1',
-            'ligedit_main_model_v2': 'five_class_dual_view_v1',
-        }
-        if schema not in supported:
-            raise ValueError("不支持的基础模型元数据")
+        if schema != 'ligedit_main_model_v2':
+            raise ValueError("不支持的主模型元数据")
         if tuple(metadata.get('class_names', ())) != CLASS_NAMES:
-            raise ValueError("基础模型类别顺序不正确")
-        if metadata.get('preprocess_schema') != supported[schema]:
-            raise ValueError("基础模型预处理版本不正确")
+            raise ValueError("主模型类别顺序不正确")
+        if metadata.get('preprocess_schema') != 'five_class_dual_view_v1':
+            raise ValueError("主模型预处理版本不正确")
         if metadata.get('onnx_sha256') != model_hash:
-            raise ValueError("基础模型校验失败")
+            raise ValueError("主模型校验失败")
 
         logger.info(f"加载 ONNX 模型: {checkpoint_path}")
         candidate = ort.InferenceSession(
             checkpoint_path, providers=['CPUExecutionProvider']
         )
-        expected_inputs = (
-            {'waveform'} if schema == 'ligedit_base_model_v1'
-            else {'local', 'global_view', 'daylight'}
-        )
+        expected_inputs = {'local', 'global_view', 'daylight'}
         actual_inputs = {item.name for item in candidate.get_inputs()}
         if actual_inputs != expected_inputs:
             raise ValueError(f"ONNX模型输入不匹配: {sorted(actual_inputs)}")
         _session = candidate
         _class_names = _DEFAULT_CLASS_NAMES
-        _model_hash = model_hash
         _model_signature = signature
         _model_path = checkpoint_path
-        _model_schema = schema
         _model_metadata = metadata
 
         logger.info(f"ONNX 模型加载完成: {len(_class_names)} 类 {_class_names}")
@@ -345,20 +218,6 @@ def _ensure_model(checkpoint_path=None):
 def is_model_loaded():
     """检查模型是否已加载"""
     return _session is not None
-
-
-def get_base_model_hash():
-    """Return the SHA-256 identity, noticing atomically replaced models."""
-    global _model_hash, _model_signature
-    path, _metadata = _configured_model_paths()
-    if not os.path.exists(path):
-        return ''
-    signature = _checkpoint_signature(path)
-    if _model_hash is None or signature != _model_signature:
-        _model_hash = _sha256_file(path)
-        if _session is None:
-            _model_signature = signature
-    return _model_hash or ''
 
 
 # ============================================================================
@@ -580,36 +439,32 @@ def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256,
         daylight_values = np.asarray(daylights, dtype=np.float32).reshape(-1, 1)
 
     with _model_lock:
-        schema = _model_schema
         metadata = dict(_model_metadata or {})
-    if schema == 'ligedit_main_model_v2':
-        config = metadata.get('preprocess_config') or {}
-        local, global_view = preprocess_dual_view_batch(
-            wf_array,
-            local_length=int(config.get('local_length', 8000)),
-            global_length=int(config.get('global_length', 2000)),
-            use_filter=bool(config.get('use_filter', True)),
-            cutoff_hz=float(config.get('cutoff_hz', 120000.0)),
-            sample_rate_hz=float(config.get('sample_rate_hz', 5000000.0)),
-        )
-    else:
-        wf_proc = preprocess_batch(wf_array, normalize_mode='minmax')
+    config = metadata.get('preprocess_config') or {}
+    local_length = int(config.get('local_length', 8000))
+    global_length = int(config.get('global_length', 2000))
+    local, global_view = preprocess_dual_view_batch(
+        wf_array,
+        local_length=local_length,
+        global_length=global_length,
+        use_filter=bool(config.get('use_filter', True)),
+        cutoff_hz=float(config.get('cutoff_hz', 120000.0)),
+        sample_rate_hz=float(config.get('sample_rate_hz', 5000000.0)),
+    )
 
     results = []
     N = len(waveforms)
     for s in range(0, N, batch_size):
         e = min(s + batch_size, N)
-        if schema == 'ligedit_main_model_v2':
-            inputs = {
-                'local': local[s:e].reshape(-1, 1, 8000).astype(np.float32),
-                'global_view': global_view[s:e].reshape(
-                    -1, 1, 2000
-                ).astype(np.float32),
-                'daylight': daylight_values[s:e].astype(np.float32),
-            }
-        else:
-            x = wf_proc[s:e].reshape(-1, 1, 8000).astype(np.float32)
-            inputs = {'waveform': x}
+        inputs = {
+            'local': local[s:e].reshape(
+                -1, 1, local_length
+            ).astype(np.float32),
+            'global_view': global_view[s:e].reshape(
+                -1, 1, global_length
+            ).astype(np.float32),
+            'daylight': daylight_values[s:e].astype(np.float32),
+        }
         outputs = session.run(None, inputs)
         if not outputs:
             raise ValueError("ONNX模型没有分类输出")
