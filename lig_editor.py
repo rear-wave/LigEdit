@@ -9,9 +9,7 @@ LigEdit - 雷电波形编辑器 - 后端模块
 import os
 import sys
 os.environ['FOR_DISABLE_CONSOLE_CTRL_HANDLER'] = '1'
-from pathlib import Path
 import struct
-import subprocess
 
 from lig_parser import (
     ReadLigFileWithOffsets, ButterFilter, load_station_coords, match_station_name,
@@ -70,81 +68,12 @@ def MergeLigFiles(filepaths, output_path):
 #                          入口 (PyQt5)
 # ============================================================================
 
-def build_feedback_training_command(
-    frozen, executable, script_path, feedback_dir=None
-):
-    if frozen:
-        command = [str(executable), "--train-feedback"]
-    else:
-        command = [str(executable), str(script_path), "--train-feedback"]
-    if feedback_dir is not None:
-        command.extend(["--feedback-dir", str(feedback_dir)])
-    return command
-
-
-def launch_feedback_training(command):
-    flags = 0
-    if os.name == "nt":
-        flags = (
-            subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NO_WINDOW
-        )
-    child_environment = os.environ.copy()
-    if getattr(sys, "frozen", False):
-        # The trainer must outlive a PyInstaller one-file parent.  Force a new
-        # extraction directory so the parent cannot remove its model assets.
-        child_environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    return subprocess.Popen(
-        command,
-        close_fds=True,
-        creationflags=flags,
-        env=child_environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
-def queue_feedback_training(store, frozen, executable, script_path):
-    """Queue the detached trainer and persist an observable launch state."""
-    if not store.is_dirty():
-        return None
-    feedback_dir = store.database_path.parent
-    command = build_feedback_training_command(
-        frozen, executable, script_path, feedback_dir
-    )
-    store.set_state("last_training_status", "queued")
-    store.set_state("last_training_reason", "后台优化进程已提交")
-    try:
-        process = launch_feedback_training(command)
-    except OSError as error:
-        store.set_state("last_training_status", "failed")
-        store.set_state("last_training_reason", str(error))
-        return None
-    store.set_state("last_training_pid", str(process.pid))
-    return process
-
-
 def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
-    if "--train-feedback" in args:
-        from feedback_training import run_feedback_training
-
-        feedback_dir = None
-        if "--feedback-dir" in args:
-            position = args.index("--feedback-dir")
-            if position + 1 >= len(args):
-                return 1
-            feedback_dir = Path(args[position + 1])
-        outcome = run_feedback_training(feedback_dir)
-        return {"no_changes": 0, "activated": 0, "retained": 0,
-                "locked": 2}.get(outcome.status, 1)
-
     from PyQt5.QtWidgets import QApplication
     from main_window import MainWindow
 
-    app = QApplication(sys.argv)
+    app_args = sys.argv if argv is None else [sys.argv[0], *argv]
+    app = QApplication(app_args)
 
     # 全局样式
     app.setStyle("Fusion")
@@ -155,15 +84,7 @@ def main(argv=None):
     # 自动加载命令行传入的lig文件
     window.auto_load_files()
 
-    exit_code = app.exec_()
-    if window.feedback_store.is_dirty():
-        queue_feedback_training(
-            window.feedback_store,
-            frozen=bool(getattr(sys, 'frozen', False)),
-            executable=sys.executable,
-            script_path=Path(__file__).resolve(),
-        )
-    return exit_code
+    return app.exec_()
 
 
 if __name__ == "__main__":

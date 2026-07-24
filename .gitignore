@@ -4,7 +4,6 @@
 # Build outputs
 dist/
 build/
-*.spec
 
 # Python
 __pycache__/
@@ -22,7 +21,6 @@ __pycache__/
 .env
 .venv/
 venv/
-webapp-data/
 
 # Windows
 *.exe

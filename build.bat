@@ -33,8 +33,6 @@ pyinstaller --onefile --windowed --name LigEdit --clean ^
     --hidden-import=analytics.cluster_dialog --hidden-import=analytics.analyse_core ^
     --hidden-import=analytics.analyse_dialog ^
     --hidden-import=classify_module --hidden-import=classify_dialog ^
-    --hidden-import=feedback_store --hidden-import=correction_model ^
-    --hidden-import=feedback_training --hidden-import=feedback_dialog ^
     --collect-binaries onnxruntime ^
     --add-data "LigHead.lig;." --add-data "Limitbyt;." --add-data "站点经纬度.txt;." ^
     --add-data "checkpoints/ligclassify_legacy.onnx;checkpoints" ^

@@ -1,12 +1,8 @@
 # LigEdit
 
-LigEdit 是用于查看和处理 `.lig` 雷电波形文件的 Python 3.11 / PyQt5 桌面应用。局域网网页版本已独立迁移到：
-
-```text
-C:\Users\Administrator\Desktop\LigWeb
-```
-
-新的 Web 功能、Docker 部署、IC 自动同步和每日 22:00 主模型训练均在 LigWeb 中维护；LigEdit 不再提供 Web 启动脚本。
+LigEdit 是用于查看和处理 `.lig` 雷电波形文件的 Python 3.11 / PyQt5
+桌面应用。Web、人工纠错、纠错数据管理及模型训练统一由
+[LigWeb](https://github.com/rear-wave/LigWeb) 提供。
 
 ## 桌面端运行
 
@@ -25,14 +21,15 @@ python lig_editor.py sample.lig
 - `lig_parser.py`：二进制解析、滤波、站点和时间工具。
 - `pipeline.py`、`pipeline_dialog.py`：批处理流程。
 - `analytics/`：轨迹、聚类和分析模块。
-- `classify_module.py`：桌面端 ONNX 分类兼容接口。
-- `feedback_store.py`、`correction_model.py`：桌面端纠错记录与模型兼容逻辑。
+- `classify_module.py`：主模型 ONNX 分类接口。
+- `tests/`：LIG 解析、保存/合并和主模型分类测试。
 
 ## 验证
 
 ```powershell
-python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py
+python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py classify_module.py
 python -m pytest -q
+pyinstaller --clean --noconfirm LigEdit.spec
 ```
 
-桌面端仍可通过 `build.bat` 构建旧式 Windows 可执行文件，但服务器部署请使用 LigWeb。
+也可运行 `build.bat` 生成单文件 Windows 应用 `dist\LigEdit.exe`。

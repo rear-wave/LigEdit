@@ -4,7 +4,11 @@
 
 LigEdit is the Python 3.11 PyQt5 desktop application for viewing and processing `.lig` lightning-waveform files. `lig_editor.py` is the entry point; `main_window.py` and `waveform_widget.py` implement the desktop interface. Keep binary parsing, signal processing, station matching, and shared time utilities in `lig_parser.py`. Batch workflows belong in `pipeline.py`, with Qt wrappers in `pipeline_dialog.py`. The `analytics/` package separates core analysis from dialogs. Desktop ONNX compatibility remains in `classify_module.py`.
 
-The LAN web application, Docker deployment, automatic IC synchronization, and scheduled model training are maintained independently in `C:\Users\Administrator\Desktop\LigWeb`. Do not add new Web code to this repository.
+The LAN web application, correction workflows, dataset synchronization, and
+scheduled model training are maintained independently in
+`C:\Users\Administrator\Desktop\LigWeb` and
+`https://github.com/rear-wave/LigWeb`. Do not add Web, feedback persistence, or
+correction-model code to this repository.
 
 ## Build, Test, and Development Commands
 
@@ -12,7 +16,7 @@ The LAN web application, Docker deployment, automatic IC synchronization, and sc
 conda activate lightning
 python lig_editor.py
 python lig_editor.py sample.lig
-python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py
+python -m compileall -q analytics lig_editor.py lig_parser.py main_window.py pipeline.py classify_module.py
 python -m pytest -q
 build.bat
 ```

@@ -373,98 +373,10 @@ def _softmax(logits):
 
 
 @dataclass(frozen=True)
-class BasePrediction:
+class PredictionResult:
     label: str
     confidence: float
     probabilities: tuple
-    feature: np.ndarray
-
-
-@dataclass(frozen=True)
-class PredictionResult:
-    base_label: str
-    base_confidence: float
-    probabilities: tuple
-    feature: np.ndarray
-    effective_label: str
-    source: str
-    correction_similarity: float | None = None
-
-
-@dataclass(frozen=True)
-class CorrectionContext:
-    records: dict
-    index: object | None
-    base_model_hash: str
-
-    @property
-    def generation(self):
-        return None if self.index is None else self.index.generation
-
-
-def apply_correction(base, exact_label=None, suppressed=False, index=None,
-                     base_model_hash=None):
-    """Combine a frozen base prediction with exact or guarded adapter feedback."""
-    from correction_model import resolve_correction
-
-    current_hash = base_model_hash if base_model_hash is not None else get_base_model_hash()
-    if index is not None and index.base_model_hash != current_hash:
-        index = None
-    decision = resolve_correction(
-        base.label, base.feature, exact_label, suppressed, index
-    )
-    return PredictionResult(
-        base_label=base.label,
-        base_confidence=base.confidence,
-        probabilities=base.probabilities,
-        feature=base.feature,
-        effective_label=decision.label,
-        source=decision.source,
-        correction_similarity=decision.similarity,
-    )
-
-
-def load_correction_context(feedback_dir=None):
-    """Load exact feedback and the active guarded adapter once per job."""
-    from pathlib import Path
-
-    from correction_model import load_active_index
-    from feedback_store import FeedbackStore, default_feedback_dir
-
-    root = Path(feedback_dir) if feedback_dir is not None else default_feedback_dir()
-    store = FeedbackStore(root / "feedback.sqlite3")
-    records, _failures = store.list_records_with_failures()
-    model_hash = get_base_model_hash()
-    return CorrectionContext(
-        records={record.waveform_hash: record for record in records},
-        index=load_active_index(root, model_hash),
-        base_model_hash=model_hash,
-    )
-
-
-def apply_feedback_batch(waveforms, base_predictions, context=None,
-                         feedback_dir=None):
-    """Apply exact feedback and the active correction model to base outputs."""
-    from feedback_store import waveform_digest
-
-    if len(waveforms) != len(base_predictions):
-        raise ValueError("waveforms and base_predictions must have equal lengths")
-    if context is None:
-        context = load_correction_context(feedback_dir)
-
-    results = []
-    for waveform, base in zip(waveforms, base_predictions):
-        record = context.records.get(waveform_digest(waveform))
-        results.append(apply_correction(
-            base,
-            exact_label=(
-                record.corrected_label if record is not None and record.enabled else None
-            ),
-            suppressed=record is not None and not record.enabled,
-            index=context.index,
-            base_model_hash=context.base_model_hash,
-        ))
-    return results
 
 
 # ============================================================================
@@ -483,10 +395,10 @@ def classify_single(waveform, checkpoint_path=None):
         (class_name, confidence): 预测类别名和置信度 (0~1)
         例如: ("NCG", 0.8723)
     """
-    result = classify_batch_with_feedback(
+    result = classify_batch_detailed(
         [waveform], checkpoint_path=checkpoint_path, batch_size=1
     )[0]
-    return result.effective_label, result.base_confidence
+    return result.label, result.confidence
 
 
 def classify_single_with_probs(waveform, checkpoint_path=None):
@@ -496,14 +408,14 @@ def classify_single_with_probs(waveform, checkpoint_path=None):
     Returns:
         (class_name, confidence, {class: prob})
     """
-    result = classify_batch_with_feedback(
+    result = classify_batch_detailed(
         [waveform], checkpoint_path=checkpoint_path, batch_size=1
     )[0]
     prob_dict = {
         CLASS_NAMES[index]: float(value)
         for index, value in enumerate(result.probabilities)
     }
-    return result.effective_label, result.base_confidence, prob_dict
+    return result.label, result.confidence, prob_dict
 
 
 # ============================================================================
@@ -531,7 +443,6 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
     from lig_parser import ReadLigFile
 
     _session_value, class_names, _ = _ensure_model(checkpoint_path)
-    correction_context = load_correction_context()
 
     if output_dir is None:
         output_dir = os.path.join(input_dir, "classified")
@@ -591,62 +502,32 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
 
     csv_path = os.path.join(output_dir, "summary.csv")
     counts = {c: 0 for c in class_names}
-    correction_counts = {"manual_exact": 0, "adapter": 0}
-
-    if log_cb:
-        enabled_records = sum(
-            1 for record in correction_context.records.values() if record.enabled
-        )
-        if correction_context.generation is None:
-            log_cb(f"[纠错] 已加载 {enabled_records} 条人工记录，暂无泛化纠错模型")
-        else:
-            log_cb(
-                f"[纠错] 已加载第 {correction_context.generation} 代纠错模型，"
-                f"人工记录 {enabled_records} 条"
-            )
 
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow([
             "file", "piece_index", "time", "predicted_class", "confidence",
-            "base_predicted_class", "base_confidence", "prediction_source",
-            "correction_similarity",
         ] + [f"prob_{c}" for c in class_names])
 
         for start in range(0, total, 5000):
             end = min(start + 5000, total)
             chunk_waveforms = all_waveforms[start:end]
 
-            base_predictions = classify_batch_detailed(
+            predictions = classify_batch_detailed(
                 chunk_waveforms, checkpoint_path=checkpoint_path,
                 batch_size=batch_size,
                 daylights=[
                     _event_is_daylight(item[2]) for item in all_meta[start:end]
                 ],
             )
-            predictions = apply_feedback_batch(
-                chunk_waveforms, base_predictions, correction_context
-            )
 
             for offset, prediction in enumerate(predictions):
                 gi = start + offset
-                counts[prediction.effective_label] += 1
-                if prediction.source in correction_counts:
-                    correction_counts[prediction.source] += 1
+                counts[prediction.label] += 1
                 fname, piece_idx, time_key = all_meta[gi]
-                effective_confidence = (
-                    f"{prediction.base_confidence:.4f}"
-                    if prediction.source == "base" else ""
-                )
-                similarity = (
-                    "" if prediction.correction_similarity is None
-                    else f"{prediction.correction_similarity:.4f}"
-                )
                 w.writerow([
-                    fname, piece_idx, time_key, prediction.effective_label,
-                    effective_confidence, prediction.base_label,
-                    f"{prediction.base_confidence:.4f}", prediction.source,
-                    similarity,
+                    fname, piece_idx, time_key, prediction.label,
+                    f"{prediction.confidence:.4f}",
                 ] + [f"{value:.4f}" for value in prediction.probabilities])
             pct = 30 + int((end / max(total, 1)) * 70)
             if progress_cb:
@@ -654,11 +535,6 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
 
     summary_lines = []
     summary_lines.append(f"{'='*50}")
-    summary_lines.append(
-        "纠错生效: "
-        f"人工精确匹配 {correction_counts['manual_exact']} 条，"
-        f"纠错模型 {correction_counts['adapter']} 条"
-    )
     for c in class_names:
         n = counts.get(c, 0)
         pct_val = n / max(sum(counts.values()), 1) * 100
@@ -683,7 +559,7 @@ def classify_folder(input_dir, output_dir=None, checkpoint_path=None,
 
 def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256,
                             daylights=None):
-    """Batch inference returning base probabilities and encoder features."""
+    """Run base-model inference and return labels, confidence, and probabilities."""
     session, class_names, _ = _ensure_model(checkpoint_path)
 
     if not waveforms:
@@ -735,54 +611,45 @@ def classify_batch_detailed(waveforms, checkpoint_path=None, batch_size=256,
             x = wf_proc[s:e].reshape(-1, 1, 8000).astype(np.float32)
             inputs = {'waveform': x}
         outputs = session.run(None, inputs)
-        if len(outputs) < 2:
-            raise ValueError("ONNX模型缺少纠错特征输出")
-        logits, features = outputs[0], np.asarray(outputs[1], dtype=np.float32)
+        if not outputs:
+            raise ValueError("ONNX模型没有分类输出")
+        logits = np.asarray(outputs[0])
         if logits.shape != (e - s, len(CLASS_NAMES)):
             raise ValueError(f"ONNX分类输出形状错误: {logits.shape}")
-        if features.ndim != 2 or features.shape[0] != e - s:
-            raise ValueError(f"ONNX特征输出形状错误: {features.shape}")
         probs = _softmax(logits)
         for i in range(e - s):
             pred_idx = int(probs[i].argmax())
-            feature = features[i]
-            norm = float(np.linalg.norm(feature))
-            if np.isfinite(norm) and norm > 0.0:
-                feature = feature / norm
-            else:
-                feature = np.zeros_like(feature)
-            results.append(BasePrediction(
+            results.append(PredictionResult(
                 label=class_names[pred_idx],
                 confidence=float(probs[i, pred_idx]),
                 probabilities=tuple(float(value) for value in probs[i]),
-                feature=np.asarray(feature, dtype=np.float32),
             ))
 
     return results
 
 
 def classify_batch_raw(waveforms, checkpoint_path=None, batch_size=256):
-    """Return final labels after applying feedback corrections."""
+    """Return base-model labels and confidence values."""
     return [
-        (result.effective_label, result.base_confidence)
-        for result in classify_batch_with_feedback(
+        (result.label, result.confidence)
+        for result in classify_batch_detailed(
             waveforms, checkpoint_path, batch_size
         )
     ]
 
 
-def classify_batch_with_feedback(waveforms, checkpoint_path=None, batch_size=256,
-                                 feedback_dir=None, context=None, daylights=None):
-    """Run the base model and return labels corrected by local feedback."""
-    base_predictions = classify_batch_detailed(
-        waveforms,
-        checkpoint_path=checkpoint_path,
-        batch_size=batch_size,
-        daylights=daylights,
-    )
-    return apply_feedback_batch(
-        waveforms, base_predictions, context=context, feedback_dir=feedback_dir
-    )
+def classify_batch(waveforms, checkpoint_path=None, batch_size=256,
+                   daylights=None):
+    """Return base-model labels for a batch of waveforms."""
+    return [
+        result.label
+        for result in classify_batch_detailed(
+            waveforms,
+            checkpoint_path=checkpoint_path,
+            batch_size=batch_size,
+            daylights=daylights,
+        )
+    ]
 
 
 def _event_is_daylight(event_time):
@@ -795,40 +662,16 @@ def _event_is_daylight(event_time):
     return 5.5 <= local_hour < 19.0
 
 
-def get_correction_model_info(feedback_dir=None):
-    """Return user-facing metadata for the active feedback layer."""
-    try:
-        context = load_correction_context(feedback_dir)
-        enabled_records = sum(
-            1 for record in context.records.values() if record.enabled
-        )
-        return {
-            "feedback_records": enabled_records,
-            "correction_generation": context.generation,
-            "correction_ready": (
-                context.index is not None and context.index.threshold is not None
-            ),
-        }
-    except Exception:
-        return {
-            "feedback_records": 0,
-            "correction_generation": None,
-            "correction_ready": False,
-        }
-
-
 # ============================================================================
 #                          模型信息查询
 # ============================================================================
 
 def get_model_info(checkpoint_path=None):
     """获取模型信息（类别名等），不强制加载"""
-    correction_info = get_correction_model_info()
     if _class_names is not None:
         return {
             "class_names": _class_names,
             "device": "cpu",
-            **correction_info,
         }
 
     try:
@@ -840,7 +683,6 @@ def get_model_info(checkpoint_path=None):
                 "class_names": _DEFAULT_CLASS_NAMES,
                 "device": "cpu",
                 "model_hash": _sha256_file(checkpoint_path),
-                **correction_info,
             }
     except ImportError:
         pass
@@ -848,5 +690,4 @@ def get_model_info(checkpoint_path=None):
     return {
         "class_names": _DEFAULT_CLASS_NAMES,
         "device": "cpu",
-        **correction_info,
     }
